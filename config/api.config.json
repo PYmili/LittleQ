@@ -1,0 +1,4 @@
+{
+  "baseUrl": "http://192.168.31.100:8080",
+  "chatEndpoint": "/ai/chat"
+}

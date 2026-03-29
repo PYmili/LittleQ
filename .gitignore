@@ -1,0 +1,28 @@
+node_modules/
+unpackage/
+.hbuilderx/
+.DS_Store
+.claude
+
+# IDE
+.idea/
+.vscode/
+
+# 系统文件
+Thumbs.db
+*.log
+
+# 环境配置
+.env
+.env.*
+*.local
+
+# 证书和密钥
+*.pem
+*.key
+*.p12
+*.cer
+*.p7b
+
+# 本地 API 配置
+config/api.config.local.json

@@ -1,0 +1,19 @@
+{
+	"pages": [
+		{
+			"path": "pages/index/index",
+			"style": {
+				"navigationBarTitleText": "Little Q",
+				"navigationBarBackgroundColor": "#ECFEFF",
+				"navigationBarTextStyle": "black"
+			}
+		}
+	],
+	"globalStyle": {
+		"navigationBarTextStyle": "black",
+		"navigationBarTitleText": "Little Q",
+		"navigationBarBackgroundColor": "#ECFEFF",
+		"backgroundColor": "#ECFEFF"
+	},
+	"uniIdRouter": {}
+}
