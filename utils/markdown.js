@@ -1,86 +1,99 @@
 /**
- * Markdown 解析工具（基于 kux-marked 插件）
- * 支持 Web/Android/iOS/H5/鸿蒙 多平台
+ * Markdown 解析工具
+ * 使用简单的正则替换，避免复杂解析导致的错误
  */
-
-import { useMarked } from '@/uni_modules/kux-marked'
-
-// 创建 marked 实例
-const marked = useMarked()
-
-/**
- * 为 HTML 标签添加内联样式（用于 rich-text 组件）
- * @param {string} html 原始 HTML
- * @returns {string} 带内联样式的 HTML
- */
-const addInlineStyles = (html) => {
-  if (!html) return ''
-
-  // 标题样式
-  html = html.replace(/<h1>/g, '<h1 style="font-size:40rpx;font-weight:600;margin:16rpx 0;display:block;">')
-  html = html.replace(/<h2>/g, '<h2 style="font-size:36rpx;font-weight:600;margin:16rpx 0;display:block;">')
-  html = html.replace(/<h3>/g, '<h3 style="font-size:32rpx;font-weight:600;margin:16rpx 0;display:block;">')
-  html = html.replace(/<h4>/g, '<h4 style="font-size:28rpx;font-weight:600;margin:12rpx 0;display:block;">')
-  html = html.replace(/<h5>/g, '<h5 style="font-size:24rpx;font-weight:600;margin:12rpx 0;display:block;">')
-  html = html.replace(/<h6>/g, '<h6 style="font-size:20rpx;font-weight:600;margin:8rpx 0;display:block;">')
-
-  // 段落
-  html = html.replace(/<p>/g, '<p style="margin:8rpx 0;display:block;">')
-
-  // 代码块
-  html = html.replace(/<pre><code/g, '<pre style="background:#1e293b;color:#e2e8f0;padding:16rpx;border-radius:16rpx;margin:16rpx 0;display:block;overflow-x:auto;"><code style="font-family:monospace;font-size:24rpx;"')
-
-  // 行内代码
-  html = html.replace(/<code>/g, '<code style="background:#f1f5f9;padding:4rpx 8rpx;border-radius:8rpx;font-size:24rpx;">')
-
-  // 引用
-  html = html.replace(/<blockquote>/g, '<blockquote style="border-left:6rpx solid #0891B2;padding-left:16rpx;margin:16rpx 0;color:#64748B;display:block;">')
-
-  // 无序列表
-  html = html.replace(/<ul>/g, '<ul style="margin:8rpx 0;padding-left:32rpx;display:block;">')
-  html = html.replace(/<li>/g, '<li style="margin:4rpx 0;">')
-
-  // 有序列表
-  html = html.replace(/<ol>/g, '<ol style="margin:8rpx 0;padding-left:32rpx;display:block;">')
-
-  // 链接
-  html = html.replace(/<a /g, '<a style="color:#0891B2;text-decoration:underline;" ')
-
-  // 分割线
-  html = html.replace(/<hr\s*\/?>/g, '<hr style="border:none;border-top:4rpx solid #e2e8f0;margin:24rpx 0;display:block;" />')
-
-  // 粗体
-  html = html.replace(/<strong>/g, '<strong style="font-weight:600;">')
-
-  // 斜体
-  html = html.replace(/<em>/g, '<em style="font-style:italic;">')
-
-  return html
-}
 
 /**
  * 解析 Markdown 为 HTML
  * @param {string} text Markdown 文本
- * @returns {Promise<string>} HTML 字符串
+ * @returns {string} HTML 字符串
  */
-export const parseMarkdown = async (text) => {
+export const parseMarkdown = (text) => {
   if (!text) return ''
 
-  try {
-    // 使用 kux-marked 解析
-    let html = await marked.parse(text, {
-      gfm: true,
-      breaks: true
+  // 转义 HTML 特殊字符（但保留我们要处理的 Markdown 格式）
+  let html = text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+
+  // 代码块 ```code```
+  html = html.replace(/```(\w*)\n([\s\S]*?)```/g, (match, lang, code) => {
+    return `<pre style="background:#1e293b;color:#e2e8f0;padding:16rpx;border-radius:16rpx;margin:16rpx 0;overflow-x:auto;display:block;"><code>${code.trim()}</code></pre>`
+  })
+
+  // 行内代码 `code`
+  html = html.replace(/`([^`\n]+)`/g, '<code style="background:#f1f5f9;padding:4rpx 8rpx;border-radius:8rpx;">$1</code>')
+
+  // 标题
+  html = html.replace(/^### (.+)$/gm, '<h3 style="font-size:32rpx;font-weight:600;margin:16rpx 0;display:block;">$1</h3>')
+  html = html.replace(/^## (.+)$/gm, '<h2 style="font-size:36rpx;font-weight:600;margin:16rpx 0;display:block;">$1</h2>')
+  html = html.replace(/^# (.+)$/gm, '<h1 style="font-size:40rpx;font-weight:600;margin:16rpx 0;display:block;">$1</h1>')
+
+  // 粗体 **text**
+  html = html.replace(/\*\*([^*\n]+)\*\*/g, '<strong style="font-weight:600;">$1</strong>')
+
+  // 斜体 *text*
+  html = html.replace(/\*([^*\n]+)\*/g, '<em style="font-style:italic;">$1</em>')
+
+  // 链接 [text](url)
+  html = html.replace(/\[([^\]\n]+)\]\(([^)\n]+)\)/g, '<a style="color:#0891B2;text-decoration:underline;" href="$2">$1</a>')
+
+  // 分割线 ---
+  html = html.replace(/^---$/gm, '<hr style="border:none;border-top:4rpx solid #e2e8f0;margin:24rpx 0;display:block;" />')
+
+  // 引用 &gt; text (已经被转义成 &gt;)
+  html = html.replace(/^&gt; (.+)$/gm, '<blockquote style="border-left:6rpx solid #0891B2;padding-left:16rpx;margin:16rpx 0;color:#64748B;display:block;">$1</blockquote>')
+
+  // 无序列表 - item
+  html = html.replace(/^- (.+)$/gm, '<li style="margin:4rpx 0;display:list-item;">• $1</li>')
+
+  // 有序列表 1. item
+  html = html.replace(/^\d+\. (.+)$/gm, '<li style="margin:4rpx 0;display:list-item;">$1</li>')
+
+  // 表格简单处理 - 转换为简单的文本格式
+  html = html.replace(/\|(.+)\|\n\|[-:| ]+\|\n((?:\|.+\|\n?)+)/g, (match, header, body) => {
+    const headers = header.split('|').filter(h => h.trim())
+    const rows = body.trim().split('\n').map(row => row.split('|').filter(c => c.trim()))
+
+    let tableHtml = '<div style="margin:16rpx 0;display:block;overflow-x:auto;">'
+    tableHtml += '<div style="display:flex;background:#f1f5f9;padding:8rpx;font-weight:600;">'
+    headers.forEach(h => {
+      tableHtml += `<span style="flex:1;padding:8rpx;">${h.trim()}</span>`
     })
+    tableHtml += '</div>'
 
-    // 添加内联样式
-    html = addInlineStyles(html)
+    rows.forEach(row => {
+      tableHtml += '<div style="display:flex;padding:8rpx;border-bottom:1rpx solid #e2e8f0;">'
+      row.forEach(cell => {
+        tableHtml += `<span style="flex:1;padding:8rpx;">${cell.trim()}</span>`
+      })
+      tableHtml += '</div>'
+    })
+    tableHtml += '</div>'
+    return tableHtml
+  })
 
-    return html || ''
-  } catch (e) {
-    console.error('Markdown 解析失败:', e)
-    return text
-  }
+  // 换行处理：连续两个换行符变成段落分隔
+  const paragraphs = html.split(/\n\n+/)
+
+  html = paragraphs.map(p => {
+    p = p.trim()
+    if (!p) return ''
+
+    // 如果已经是块级元素，不再包装
+    if (p.match(/^<(h[1-6]|p|pre|blockquote|hr|div|ul|ol|li)/)) {
+      // 处理单个换行符
+      return p.replace(/\n/g, '<br/>')
+    }
+
+    // 单个换行符变成 <br/>
+    p = p.replace(/\n/g, '<br/>')
+
+    return `<p style="margin:8rpx 0;display:block;">${p}</p>`
+  }).join('')
+
+  return html
 }
 
 export default {

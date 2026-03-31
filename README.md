@@ -4,16 +4,17 @@
 
 ## 特性
 
-- 🤖 AI 聊天对话
+- 🤖 AI 聊天对话（SSE 流式响应）
 - 📝 Markdown 富文本渲染
-- 🌊 SSE 流式响应
+- 💬 多会话管理（创建、切换、删除）
 - 📱 鸿蒙 / Android 双平台支持
+- 💾 本地会话持久化
 
 ## 技术栈
 
 - **框架**: uni-app + Vue 3 (Composition API)
 - **状态管理**: Pinia
-- **Markdown 解析**: kux-marked
+- **Markdown 解析**: 自定义解析器 + 内联样式
 - **目标平台**: HarmonyOS > Android > H5
 
 ## 项目结构
@@ -22,6 +23,10 @@
 LittleQ/
 ├── pages/              # 页面目录
 │   └── index/          # 聊天主页
+├── components/         # 组件目录
+│   └── sidebar.vue     # 会话列表侧边栏
+├── stores/             # Pinia 状态管理
+│   └── chat.js         # 会话与消息管理
 ├── api/                # API 请求模块
 │   ├── chat.js         # 聊天 API (SSE 流式)
 │   └── request.js      # 通用请求封装
@@ -29,14 +34,19 @@ LittleQ/
 │   └── markdown.js     # Markdown 解析
 ├── config/             # 配置文件
 │   └── api.config.json # API 地址配置
-├── uni_modules/        # uni-app 插件
-│   └── kux-marked/     # Markdown 解析插件
 ├── docs/               # 文档
 ├── App.vue             # 应用入口
 ├── main.js             # Vue 入口
 ├── pages.json          # 页面路由配置
 └── manifest.json       # 应用配置
 ```
+
+## TODO
+
+- [ ] 与后端 session 会话对接
+- [ ] 与后端聊天接口连通
+- [ ] 编写前端用户界面
+- [ ] 与后端用户接口对接
 
 ## 开发
 
@@ -66,6 +76,23 @@ npx uni -p app
   "chatEndpoint": "/ai/chat"
 }
 ```
+
+## API 接口
+
+### 聊天接口
+
+**POST** `/ai/chat`
+
+请求参数：
+```json
+{
+  "message": "用户消息",
+  "session": "会话ID",
+  "userId": "用户ID"
+}
+```
+
+响应：SSE 流式响应，格式为 `data: 内容`
 
 ## 文档
 

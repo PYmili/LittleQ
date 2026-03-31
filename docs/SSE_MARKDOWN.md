@@ -12,23 +12,50 @@ data:
 data:我是
 ```
 
-- 每个 `data:` 后是一小块内容，需**合并成一条完整消息**
+- 每个 `data:` 后是一小块内容，需**实时接收并显示**
 - **空 `data:` 行**表示换行符 `\n`
 - `\n\n` 是 SSE 消息分隔符，不是内容
 
-## 核心解析逻辑
+## 流式接收实现
+
+### 鸿蒙平台关键配置
+
+**重要**：鸿蒙平台必须设置 `enableChunked: true` 才能触发 `onChunkReceived`！
 
 ```js
-const parseSSEData = (text) => {
-  let fullContent = ''
-  for (const line of text.split('\n')) {
-    if (line.startsWith('data:')) {
-      const content = line.slice(5)
-      fullContent += content === '' ? '\n' : content
+const requestTask = uni.request({
+  url: url,
+  method: 'POST',
+  data: { message },
+  header: {
+    'Content-Type': 'application/json',
+    'Accept': 'text/event-stream'
+  },
+  enableChunked: true, // ⚠️ 鸿蒙必须设置！否则 onChunkReceived 不触发
+  responseType: 'text',
+  timeout: 120000
+})
+```
+
+### onChunkReceived 监听
+
+App 端（Android/iOS/鸿蒙）使用 `requestTask.onChunkReceived` 实现真正的流式接收：
+
+```js
+// #ifdef APP || APP-PLUS || APP-HARMONY
+if (requestTask.onChunkReceived) {
+  requestTask.onChunkReceived((response) => {
+    // 将 ArrayBuffer 转为字符串
+    const chunk = String.fromCharCode.apply(null, new Uint8Array(response.data))
+
+    // 解析 SSE 数据
+    const results = parseSSEChunk(chunk)
+    for (const result of results) {
+      onMessage(result.content)  // 实时回调
     }
-  }
-  return fullContent
+  })
 }
+// #endif
 ```
 
 ## 平台兼容性
@@ -37,6 +64,7 @@ const parseSSEData = (text) => {
 
 - `rich-text` 会压缩连续空格，需添加 `space="nbsp"` 属性
 - 不支持外部 CSS，Markdown 需使用内联样式
+- 支持 `onChunkReceived` 流式接收
 
 ### 解决方案
 

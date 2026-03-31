@@ -5,7 +5,10 @@
 			"style": {
 				"navigationBarTitleText": "Little Q",
 				"navigationBarBackgroundColor": "#ECFEFF",
-				"navigationBarTextStyle": "black"
+				"navigationBarTextStyle": "black",
+				"app-plus": {
+					"softinputMode": "adjustResize"
+				}
 			}
 		}
 	],

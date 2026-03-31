@@ -1,12 +1,14 @@
 <template>
   <view class="chat-container">
+    <!-- 侧边栏 -->
+    <Sidebar :visible="showSidebar" @close="showSidebar = false" />
+
     <!-- 消息列表区域 -->
     <scroll-view
       class="message-list"
       scroll-y="true"
       :scroll-top="scrollTop"
       :scroll-with-animation="true"
-      @scrolltoupper="onScrollToUpper"
     >
       <!-- 欢迎消息 -->
       <view class="welcome-section" v-if="messages.length === 0">
@@ -17,16 +19,6 @@
         </view>
         <text class="welcome-title">你好，我是 Little Q</text>
         <text class="welcome-subtitle">你的 AI 助手，有什么可以帮助你的吗？</text>
-        <view class="quick-actions">
-          <view
-            class="quick-action-item"
-            v-for="(action, index) in quickActions"
-            :key="index"
-            @click="handleQuickAction(action)"
-          >
-            <text class="quick-action-text">{{ action }}</text>
-          </view>
-        </view>
       </view>
 
       <!-- 消息列表 -->
@@ -39,15 +31,28 @@
             </view>
           </view>
           <view class="message-content">
-            <rich-text
-              class="message-text markdown-body"
-              :nodes="msg.htmlContent || msg.content || '...'"
-              space="nbsp"
-              selectable
-            ></rich-text>
-            <!-- 流式输出时的光标 -->
-            <view class="streaming-cursor" v-if="isTyping && index === messages.length - 1"></view>
-            <text class="message-time" v-if="msg.content && !isTyping">{{ msg.time }}</text>
+            <!-- 加载动画：还没有内容且正在加载 -->
+            <view class="loading-dots" v-if="!msg.content && isTyping && index === messages.length - 1">
+              <view class="dot"></view>
+              <view class="dot"></view>
+              <view class="dot"></view>
+            </view>
+            <!-- 消息内容 -->
+            <template v-else>
+              <rich-text
+                class="message-text"
+                :nodes="msg.htmlContent || msg.content"
+                space="nbsp"
+                selectable
+              ></rich-text>
+              <view class="streaming-cursor" v-if="isTyping && index === messages.length - 1"></view>
+              <view class="message-footer" v-if="msg.content && !isTyping">
+                <text class="message-time">{{ msg.time }}</text>
+                <view class="copy-btn" @click="handleCopy(msg.content)">
+                  <text class="copy-icon">📋</text>
+                </view>
+              </view>
+            </template>
           </view>
         </view>
 
@@ -55,32 +60,46 @@
         <view class="message-wrapper user-message" v-else>
           <view class="message-content">
             <text class="message-text">{{ msg.content }}</text>
-            <text class="message-time">{{ msg.time }}</text>
+            <view class="message-footer">
+              <text class="message-time">{{ msg.time }}</text>
+            </view>
           </view>
           <view class="message-avatar">
             <image class="user-avatar" src="/static/user-avatar.svg" mode="aspectFill" />
           </view>
         </view>
       </view>
-
-      <!-- 底部占位 -->
-      <view class="scroll-bottom"></view>
     </scroll-view>
 
     <!-- 底部输入区域 -->
     <view class="input-area">
+      <!-- 工具栏 -->
+      <view class="toolbar">
+        <view class="tool-btn" @click="showSidebar = true">
+          <text class="tool-icon">📋</text>
+          <text class="tool-label">会话</text>
+        </view>
+        <view class="tool-btn" @click="handleClear">
+          <text class="tool-icon">🗑️</text>
+          <text class="tool-label">清空</text>
+        </view>
+      </view>
+      <!-- 输入框行 -->
       <view class="input-wrapper">
         <textarea
           class="message-input"
           v-model="inputText"
-          :placeholder="placeholder"
-          :auto-height="true"
+          :placeholder="isTyping ? 'AI 正在思考...' : '输入消息...'"
           :maxlength="2000"
           :show-confirm-bar="false"
           :adjust-position="true"
           :cursor-spacing="60"
-          @focus="onInputFocus"
+          :height="50"
+          :fixed="true"
           @confirm="handleSend"
+          @focus="onInputFocus"
+          @blur="onInputBlur"
+          @linechange="onLineChange"
         />
         <view
           class="send-button"
@@ -93,45 +112,46 @@
           <view class="loading-spinner" v-else></view>
         </view>
       </view>
-      <view class="input-actions">
-        <view class="action-btn" @click="handleClear">
-          <text class="icon-text-small">🗑️</text>
-        </view>
-      </view>
+      <!-- 安全区域占位 -->
+      <view class="safe-area-bottom"></view>
     </view>
   </view>
 </template>
 
 <script setup>
-import { ref, computed, onUnmounted, nextTick } from 'vue'
+import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { sendMessageStream } from '@/api/chat.js'
 import { parseMarkdown } from '@/utils/markdown.js'
+import { useChatStore } from '@/stores/chat.js'
+import Sidebar from '@/components/sidebar.vue'
+
+// 会话 Store
+const chatStore = useChatStore()
 
 // 响应式状态
-const messages = ref([])
 const inputText = ref('')
 const isTyping = ref(false)
 const isSending = ref(false)
 const scrollTop = ref(0)
+const showSidebar = ref(false)
 
-// 当前请求控制器（用于中断请求）
+// 当前请求控制器
 let currentRequest = null
 
-// 快捷操作（可从接口获取）
-const quickActions = ref([])
+// 计算属性：当前会话的消息列表
+const messages = computed(() => chatStore.currentMessages)
 
-// 计算属性
+// 计算属性：是否可以发送
 const canSend = computed(() => {
   return inputText.value.trim().length > 0 && !isSending.value
 })
 
-const placeholder = computed(() => {
-  return isTyping.value ? 'AI 正在思考...' : '输入消息...'
+// 初始化
+onMounted(() => {
+  chatStore.loadSessions()
 })
 
-// 生命周期
 onUnmounted(() => {
-  // 中断未完成的请求
   if (currentRequest) {
     currentRequest.abort()
     currentRequest = null
@@ -145,29 +165,49 @@ const handleSend = () => {
   const text = inputText.value.trim()
   inputText.value = ''
 
+  // 收起键盘
+  uni.hideKeyboard()
+
   // 添加用户消息
-  addMessage('user', text)
+  chatStore.addMessage('user', text)
   scrollToBottom()
 
-  // 发送消息获取 AI 流式回复
+  // 发送消息
   sendMessages(text)
-}
-
-const addMessage = (role, content) => {
-  const now = new Date()
-  const time = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`
-
-  messages.value.push({
-    role,
-    content,
-    time
-  })
 }
 
 const scrollToBottom = () => {
   nextTick(() => {
     scrollTop.value = scrollTop.value + 9999
   })
+}
+
+// 结束对话的统一方法
+const finishChat = (error = null) => {
+  const lastMessage = messages.value[messages.value.length - 1]
+
+  if (lastMessage && lastMessage.role === 'ai') {
+    // 解析 Markdown
+    try {
+      const content = lastMessage.content || ''
+      if (content) {
+        const htmlContent = parseMarkdown(content)
+        chatStore.finishLastAIMessage(htmlContent)
+      } else if (error) {
+        chatStore.finishLastAIMessage('抱歉，发生了错误，请重试。')
+        lastMessage.content = '抱歉，发生了错误，请重试。'
+      }
+    } catch (e) {
+      // 解析失败，使用原始内容
+      chatStore.finishLastAIMessage(lastMessage.content)
+    }
+  }
+
+  // 重置状态
+  isTyping.value = false
+  isSending.value = false
+  currentRequest = null
+  scrollToBottom()
 }
 
 /**
@@ -177,91 +217,75 @@ const sendMessages = (userMessage) => {
   isTyping.value = true
   isSending.value = true
 
-  // 先添加一个空的 AI 消息，用于实时更新内容
-  addMessage('ai', '')
+  // 添加空的 AI 消息
+  chatStore.addMessage('ai', '')
   scrollToBottom()
 
-  // 获取刚添加的消息索引
-  const aiMessageIndex = messages.value.length - 1
-
-  // 发送流式请求
+  // 发送请求
   currentRequest = sendMessageStream({
     message: userMessage,
+    session: chatStore.currentSessionId,
+    userId: chatStore.userId,
     onMessage: (text) => {
-      // 实时更新 AI 消息内容
-      if (messages.value[aiMessageIndex]) {
-        messages.value[aiMessageIndex].content += text
-        scrollToBottom()
-      }
-    },
-    onComplete: async () => {
-		// console.log('获取到完整内容：', messages.value[aiMessageIndex]);
-      // 解析 Markdown 并缓存结果
-      if (messages.value[aiMessageIndex]) {
-        const now = new Date()
-        messages.value[aiMessageIndex].time = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`
-
-        // 异步解析 Markdown
-        try {
-          const html = await parseMarkdown(messages.value[aiMessageIndex].content)
-          messages.value[aiMessageIndex].htmlContent = html
-        } catch (e) {
-          console.error('Markdown 解析失败:', e)
-          messages.value[aiMessageIndex].htmlContent = messages.value[aiMessageIndex].content
-        }
-      }
-      isTyping.value = false
-      isSending.value = false
-      currentRequest = null
+      chatStore.updateLastAIMessage(text)
       scrollToBottom()
+    },
+    onComplete: () => {
+      finishChat()
     },
     onError: (error) => {
-      console.error('发送消息失败:', error)
-      // 更新错误消息
-      if (messages.value[aiMessageIndex]) {
-        messages.value[aiMessageIndex].content = '抱歉，发送消息时出现错误，请稍后重试。'
-        messages.value[aiMessageIndex].htmlContent = '抱歉，发送消息时出现错误，请稍后重试。'
-        const now = new Date()
-        messages.value[aiMessageIndex].time = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`
-      }
-      isTyping.value = false
-      isSending.value = false
-      currentRequest = null
-      scrollToBottom()
+      finishChat(error)
     }
   })
-}
-
-const handleQuickAction = (action) => {
-  inputText.value = action
-  handleSend()
 }
 
 const handleClear = () => {
   uni.showModal({
     title: '清空对话',
-    content: '确定要清空所有对话记录吗？',
+    content: '确定要清空当前会话的对话记录吗？',
     success: (res) => {
       if (res.confirm) {
-        messages.value = []
+        chatStore.clearCurrentMessages()
       }
     }
   })
 }
 
-const onInputFocus = () => {
-  setTimeout(() => {
-    scrollToBottom()
-  }, 100)
+// 复制消息内容
+const handleCopy = (content) => {
+  if (!content) return
+  uni.setClipboardData({
+    data: content,
+    success: () => {
+      uni.showToast({
+        title: '已复制',
+        icon: 'success'
+      })
+    }
+  })
 }
 
-const onScrollToUpper = () => {
-  // 加载更多历史消息
+// 输入框聚焦
+const onInputFocus = () => {
+  nextTick(() => {
+    scrollToBottom()
+  })
+}
+
+// 输入框失焦
+const onInputBlur = () => {
+  // 无需特殊处理，平台自动调整
+}
+
+// 输入框行数变化
+const onLineChange = (e) => {
+  nextTick(() => {
+    scrollToBottom()
+  })
 }
 </script>
 
 <style lang="scss" scoped>
-// 变量定义 - 使用设计系统配色
 $primary-color: #0891B2;
 $secondary-color: #22D3EE;
 $bg-color: #ECFEFF;
@@ -271,7 +295,6 @@ $ai-bubble-bg: #FFFFFF;
 $user-bubble-bg: #0891B2;
 $font-size-sm: 24rpx;
 $font-size-base: 28rpx;
-$font-size-lg: 32rpx;
 
 .chat-container {
   display: flex;
@@ -282,18 +305,15 @@ $font-size-lg: 32rpx;
   overflow: hidden;
 }
 
-// 消息列表 - 使用 CSS 变量计算高度，考虑导航栏
 .message-list {
   width: 100%;
-  // 高度 = 100vh - 导航栏高度 - 输入区域高度(约180rpx)
-  // 使用 var(--window-top) 获取导航栏高度
-  height: calc(100vh - var(--window-top) - 180rpx);
+  flex: 1;
+  min-height: 0;
   padding: 0 24rpx;
-  padding-bottom: 20rpx;
+  padding-top: 20rpx;
   box-sizing: border-box;
 }
 
-// 欢迎区域
 .welcome-section {
   display: flex;
   flex-direction: column;
@@ -318,44 +338,9 @@ $font-size-lg: 32rpx;
     font-size: $font-size-base;
     color: #64748B;
     text-align: center;
-    margin-bottom: 48rpx;
-  }
-
-  .quick-actions {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 16rpx;
-    width: 100%;
-    max-width: 600rpx;
-
-    .quick-action-item {
-      background: white;
-      border: 2rpx solid $border-color;
-      border-radius: 24rpx;
-      padding: 20rpx 32rpx;
-      transition: all 0.2s ease;
-
-      &:active {
-        transform: scale(0.98);
-        background: $primary-color;
-        border-color: $primary-color;
-
-        .quick-action-text {
-          color: white;
-        }
-      }
-
-      .quick-action-text {
-        font-size: $font-size-sm;
-        color: $text-color;
-        white-space: nowrap;
-      }
-    }
   }
 }
 
-// 头像占位
 .avatar-placeholder {
   width: 100%;
   height: 100%;
@@ -375,14 +360,12 @@ $font-size-lg: 32rpx;
   }
 }
 
-// 用户头像图片
 .user-avatar {
   width: 100%;
   height: 100%;
   border-radius: 50%;
 }
 
-// 消息项
 .message-item {
   margin-bottom: 24rpx;
 }
@@ -438,55 +421,40 @@ $font-size-lg: 32rpx;
   }
 }
 
+.message-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 8rpx;
+
+  .user-message & {
+    justify-content: flex-end;
+  }
+}
+
 .message-time {
   font-size: $font-size-sm;
   color: #94A3B8;
-  margin-top: 8rpx;
-  display: block;
 
   .user-message & {
     color: rgba(255, 255, 255, 0.7);
-    text-align: right;
   }
 }
 
-// 输入指示器
-.typing-indicator {
-  .typing-content {
-    padding: 20rpx 32rpx;
-    background: white;
-    border-radius: 24rpx;
-    border-bottom-left-radius: 8rpx;
-    box-shadow: 0 4rpx 16rpx rgba(0, 0, 0, 0.06);
-  }
-}
+.copy-btn {
+  padding: 4rpx 12rpx;
+  opacity: 0.6;
+  transition: opacity 0.2s;
 
-.typing-dots {
-  display: flex;
-  gap: 8rpx;
-  align-items: center;
-
-  .dot {
-    width: 16rpx;
-    height: 16rpx;
-    border-radius: 50%;
-    background: $primary-color;
-    animation: typingBounce 1.4s infinite ease-in-out;
-  }
-}
-
-@keyframes typingBounce {
-  0%, 60%, 100% {
-    transform: translateY(0);
-    opacity: 0.4;
-  }
-  30% {
-    transform: translateY(-12rpx);
+  &:active {
     opacity: 1;
   }
+
+  .copy-icon {
+    font-size: 22rpx;
+  }
 }
 
-// 流式输出光标
 .streaming-cursor {
   display: inline-block;
   width: 4rpx;
@@ -498,11 +466,46 @@ $font-size-lg: 32rpx;
 }
 
 @keyframes blink {
-  0%, 50% {
-    opacity: 1;
+  0%, 50% { opacity: 1; }
+  51%, 100% { opacity: 0; }
+}
+
+// 加载动画：三个点跳动
+.loading-dots {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  padding: 8rpx 0;
+
+  .dot {
+    width: 16rpx;
+    height: 16rpx;
+    border-radius: 50%;
+    background: $primary-color;
+    animation: dot-bounce 1.4s infinite ease-in-out both;
+
+    &:nth-child(1) {
+      animation-delay: -0.32s;
+    }
+
+    &:nth-child(2) {
+      animation-delay: -0.16s;
+    }
+
+    &:nth-child(3) {
+      animation-delay: 0s;
+    }
   }
-  51%, 100% {
-    opacity: 0;
+}
+
+@keyframes dot-bounce {
+  0%, 80%, 100% {
+    transform: scale(0.6);
+    opacity: 0.5;
+  }
+  40% {
+    transform: scale(1);
+    opacity: 1;
   }
 }
 
@@ -511,62 +514,72 @@ $font-size-lg: 32rpx;
   width: 100%;
   background: white;
   padding: 16rpx 24rpx;
-  padding-bottom: calc(16rpx + env(safe-area-inset-bottom));
   box-shadow: 0 -4rpx 24rpx rgba(0, 0, 0, 0.06);
-  flex-shrink: 0;
   box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
 }
 
-.input-actions {
+.safe-area-bottom {
+  height: env(safe-area-inset-bottom);
+}
+
+// 工具栏
+.toolbar {
   display: flex;
-  justify-content: flex-end;
-  margin-top: 8rpx;
+  align-items: center;
+  gap: 24rpx;
+  padding: 8rpx 0;
+  margin-bottom: 12rpx;
+}
 
-  .action-btn {
-    padding: 8rpx 16rpx;
-    color: #64748B;
-    transition: color 0.2s ease;
+.tool-btn {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  padding: 8rpx 16rpx;
+  border-radius: 16rpx;
+  background: #F1F5F9;
+  transition: background 0.2s;
 
-    &:active {
-      color: $primary-color;
-    }
+  &:active {
+    background: #E2E8F0;
   }
 
-  .icon-text-small {
+  .tool-icon {
     font-size: 28rpx;
+  }
+
+  .tool-label {
+    font-size: 24rpx;
+    color: #64748B;
   }
 }
 
 .input-wrapper {
-  display: flex;
-  align-items: flex-end;
-  gap: 16rpx;
+  position: relative;
   background: #F8FAFC;
   border-radius: 32rpx;
   padding: 12rpx 16rpx;
+  padding-right: 100rpx;
   border: 2rpx solid $border-color;
-  transition: border-color 0.2s ease;
-
-  &:focus-within {
-    border-color: $primary-color;
-  }
 }
 
 .message-input {
-  flex: 1;
-  min-height: 48rpx;
-  max-height: 200rpx;
+  width: 100%;
+  height: 50px;
   font-size: $font-size-base;
   color: $text-color;
   background: transparent;
   line-height: 1.5;
-
-  &::placeholder {
-    color: #94A3B8;
-  }
+  word-break: break-word;
 }
 
 .send-button {
+  position: absolute;
+  right: 16rpx;
+  bottom: 12rpx;
   width: 72rpx;
   height: 72rpx;
   border-radius: 50%;
@@ -574,24 +587,14 @@ $font-size-lg: 32rpx;
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: all 0.2s ease;
-  flex-shrink: 0;
 
   &.active {
     background: $primary-color;
-
-    .send-icon {
-      color: white;
-    }
-
-    &:active {
-      transform: scale(0.95);
-    }
+    .send-icon { color: white; }
   }
 
   .send-icon {
     color: #94A3B8;
-    transition: color 0.2s ease;
   }
 
   .icon-text {
@@ -609,12 +612,6 @@ $font-size-lg: 32rpx;
 }
 
 @keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.scroll-bottom {
-  height: 40rpx;
+  to { transform: rotate(360deg); }
 }
 </style>
