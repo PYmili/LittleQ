@@ -1,0 +1,15 @@
+spring:
+  application:
+    name: LittleQ
+  config:
+    import: file:.env[.properties]
+  profiles:
+    active: local
+
+server:
+  servlet:
+    encoding:
+      charset: UTF-8
+      enabled: true
+      force: true
+      force-response: true
