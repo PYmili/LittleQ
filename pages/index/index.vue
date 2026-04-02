@@ -1,7 +1,7 @@
 <template>
   <view class="chat-container">
     <!-- 侧边栏 -->
-    <Sidebar :visible="showSidebar" @close="showSidebar = false" />
+    <Sidebar :visible="showSidebar" @close="showSidebar = false" @session-selected="onSessionSelected" />
 
     <!-- 消息列表区域 -->
     <scroll-view
@@ -41,7 +41,7 @@
             <template v-else>
               <rich-text
                 class="message-text"
-                :nodes="msg.htmlContent || msg.content"
+                :nodes="getSafeNodes(msg)"
                 space="nbsp"
                 selectable
               ></rich-text>
@@ -62,6 +62,9 @@
             <text class="message-text">{{ msg.content }}</text>
             <view class="message-footer">
               <text class="message-time">{{ msg.time }}</text>
+              <view class="copy-btn" @click="handleCopy(msg.content)">
+                <text class="copy-icon">📋</text>
+              </view>
             </view>
           </view>
           <view class="message-avatar">
@@ -69,6 +72,8 @@
           </view>
         </view>
       </view>
+      <!-- 消息列表底部间距 -->
+      <view class="message-list-bottom-spacing"></view>
     </scroll-view>
 
     <!-- 底部输入区域 -->
@@ -82,6 +87,10 @@
         <view class="tool-btn" @click="handleClear">
           <text class="tool-icon">🗑️</text>
           <text class="tool-label">清空</text>
+        </view>
+        <view class="tool-btn" @click="goToUserPage">
+          <text class="tool-icon">👤</text>
+          <text class="tool-label">用户</text>
         </view>
       </view>
       <!-- 输入框行 -->
@@ -121,12 +130,14 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { sendMessageStream } from '@/api/chat.js'
-import { parseMarkdown } from '@/utils/markdown.js'
+import { safeParseForRichText } from '@/utils/markdown.js'
 import { useChatStore } from '@/stores/chat.js'
+import { useUserStore } from '@/stores/user.js'
 import Sidebar from '@/components/sidebar.vue'
 
-// 会话 Store
+// Store
 const chatStore = useChatStore()
+const userStore = useUserStore()
 
 // 响应式状态
 const inputText = ref('')
@@ -146,9 +157,48 @@ const canSend = computed(() => {
   return inputText.value.trim().length > 0 && !isSending.value
 })
 
+/**
+ * HTML 转义函数
+ * @param {string} text 原始文本
+ * @returns {string} 转义后的文本
+ */
+const escapeHtml = (text) => {
+  if (!text) return ''
+  return String(text)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+/**
+ * 获取安全的 rich-text 内容
+ * 流式传输期间：显示原始文本（转义后）
+ * AI 回复结束后：显示解析后的 markdown HTML
+ * @param {Object} msg 消息对象
+ * @returns {string} 安全的 HTML 内容
+ */
+const getSafeNodes = (msg) => {
+  // 如果已有解析好的 HTML（AI 回复结束），直接返回
+  if (msg.htmlContent) {
+    return msg.htmlContent
+  }
+
+  // 流式传输期间，只显示转义后的原始文本（不解析 markdown）
+  // 这样可以避免解析不完整的代码块等问题
+  if (msg.content) {
+    return escapeHtml(msg.content).replace(/\n/g, '<br/>')
+  }
+
+  return ''
+}
+
 // 初始化
-onMounted(() => {
-  chatStore.loadSessions()
+onMounted(async () => {
+  await userStore.initUser()
+  chatStore.initUserId()
+  await chatStore.loadSessions()
 })
 
 onUnmounted(() => {
@@ -159,7 +209,7 @@ onUnmounted(() => {
 })
 
 // 方法
-const handleSend = () => {
+const handleSend = async () => {
   if (!canSend.value) return
 
   const text = inputText.value.trim()
@@ -167,6 +217,14 @@ const handleSend = () => {
 
   // 收起键盘
   uni.hideKeyboard()
+
+  // 确保会话存在
+  if (!chatStore.currentSessionId) {
+    await chatStore.createSession()
+  } else if (userStore.isLoggedIn) {
+    // 确保已登录用户的会话已在后端存在
+    await chatStore.ensureCurrentSessionOnBackend()
+  }
 
   // 添加用户消息
   chatStore.addMessage('user', text)
@@ -187,19 +245,21 @@ const finishChat = (error = null) => {
   const lastMessage = messages.value[messages.value.length - 1]
 
   if (lastMessage && lastMessage.role === 'ai') {
-    // 解析 Markdown
-    try {
-      const content = lastMessage.content || ''
-      if (content) {
-        const htmlContent = parseMarkdown(content)
+    const content = lastMessage.content || ''
+
+    if (content) {
+      // AI 回复结束后，解析 markdown 为 HTML
+      try {
+        const htmlContent = safeParseForRichText(content)
         chatStore.finishLastAIMessage(htmlContent)
-      } else if (error) {
-        chatStore.finishLastAIMessage('抱歉，发生了错误，请重试。')
-        lastMessage.content = '抱歉，发生了错误，请重试。'
+      } catch (e) {
+        console.error('解析消息失败:', e)
+        // 解析失败，使用转义后的原始内容
+        chatStore.finishLastAIMessage(escapeHtml(content).replace(/\n/g, '<br/>'))
       }
-    } catch (e) {
-      // 解析失败，使用原始内容
-      chatStore.finishLastAIMessage(lastMessage.content)
+    } else if (error) {
+      chatStore.finishLastAIMessage('抱歉，发生了错误，请重试。')
+      lastMessage.content = '抱歉，发生了错误，请重试。'
     }
   }
 
@@ -224,8 +284,9 @@ const sendMessages = (userMessage) => {
   // 发送请求
   currentRequest = sendMessageStream({
     message: userMessage,
-    session: chatStore.currentSessionId,
-    userId: chatStore.userId,
+    sessionId: chatStore.currentSessionId,
+    userId: userStore.userId || chatStore.guestId,
+    token: userStore.token,
     onMessage: (text) => {
       chatStore.updateLastAIMessage(text)
       scrollToBottom()
@@ -243,9 +304,20 @@ const handleClear = () => {
   uni.showModal({
     title: '清空对话',
     content: '确定要清空当前会话的对话记录吗？',
-    success: (res) => {
+    success: async (res) => {
       if (res.confirm) {
-        chatStore.clearCurrentMessages()
+        uni.showLoading({ title: '清除中...' })
+        try {
+          await chatStore.clearCurrentMessages()
+          uni.showToast({ title: '已清空', icon: 'success' })
+        } catch (error) {
+          uni.showToast({
+            title: error.message || '清除失败',
+            icon: 'none'
+          })
+        } finally {
+          uni.hideLoading()
+        }
       }
     }
   })
@@ -265,6 +337,16 @@ const handleCopy = (content) => {
   })
 }
 
+// 会话选择后滚动到底部
+const onSessionSelected = () => {
+  // 延迟一帧确保消息列表已渲染
+  nextTick(() => {
+    setTimeout(() => {
+      scrollToBottom()
+    }, 100)
+  })
+}
+
 // 输入框聚焦
 const onInputFocus = () => {
   nextTick(() => {
@@ -281,6 +363,13 @@ const onInputBlur = () => {
 const onLineChange = (e) => {
   nextTick(() => {
     scrollToBottom()
+  })
+}
+
+// 跳转到用户页面
+const goToUserPage = () => {
+  uni.navigateTo({
+    url: '/pages/user/user'
   })
 }
 </script>
@@ -429,6 +518,7 @@ $font-size-base: 28rpx;
 
   .user-message & {
     justify-content: flex-end;
+    gap: 12rpx;
   }
 }
 
@@ -453,6 +543,21 @@ $font-size-base: 28rpx;
   .copy-icon {
     font-size: 22rpx;
   }
+
+  // 用户消息中的复制按钮样式调整
+  .user-message & {
+    opacity: 0.8;
+
+    .copy-icon {
+      filter: brightness(0) invert(1); // 白色图标
+    }
+  }
+}
+
+// 消息列表底部间距
+.message-list-bottom-spacing {
+  height: 32rpx;
+  flex-shrink: 0;
 }
 
 .streaming-cursor {

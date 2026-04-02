@@ -1,101 +1,257 @@
 /**
  * Markdown 解析工具
- * 使用简单的正则替换，避免复杂解析导致的错误
+ * 使用 dh-marked 进行解析，专为 uni-app rich-text 组件优化
  */
+
+import { marked } from '@/uni_modules/dh-marked'
 
 /**
- * 解析 Markdown 为 HTML
- * @param {string} text Markdown 文本
- * @returns {string} HTML 字符串
+ * HTML 转义函数
  */
-export const parseMarkdown = (text) => {
+const escapeHtml = (text) => {
   if (!text) return ''
-
-  // 转义 HTML 特殊字符（但保留我们要处理的 Markdown 格式）
-  let html = text
+  return String(text)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
 
-  // 代码块 ```code```
-  html = html.replace(/```(\w*)\n([\s\S]*?)```/g, (match, lang, code) => {
-    return `<pre style="background:#1e293b;color:#e2e8f0;padding:16rpx;border-radius:16rpx;margin:16rpx 0;overflow-x:auto;display:block;"><code>${code.trim()}</code></pre>`
-  })
+/**
+ * 自定义渲染器 - 只覆盖需要定制的方法
+ * 其他方法使用默认实现
+ */
+const createRichTextRenderer = () => {
+  const renderer = new marked.Renderer()
 
-  // 行内代码 `code`
-  html = html.replace(/`([^`\n]+)`/g, '<code style="background:#f1f5f9;padding:4rpx 8rpx;border-radius:8rpx;">$1</code>')
+  // 代码块：转义内容，使用 div 替代 pre
+  renderer.code = function(data) {
+    // data 可能是对象或字符串（不同版本兼容）
+    let text = ''
+    let lang = ''
 
-  // 标题
-  html = html.replace(/^### (.+)$/gm, '<h3 style="font-size:32rpx;font-weight:600;margin:16rpx 0;display:block;">$1</h3>')
-  html = html.replace(/^## (.+)$/gm, '<h2 style="font-size:36rpx;font-weight:600;margin:16rpx 0;display:block;">$1</h2>')
-  html = html.replace(/^# (.+)$/gm, '<h1 style="font-size:40rpx;font-weight:600;margin:16rpx 0;display:block;">$1</h1>')
-
-  // 粗体 **text**
-  html = html.replace(/\*\*([^*\n]+)\*\*/g, '<strong style="font-weight:600;">$1</strong>')
-
-  // 斜体 *text*
-  html = html.replace(/\*([^*\n]+)\*/g, '<em style="font-style:italic;">$1</em>')
-
-  // 链接 [text](url)
-  html = html.replace(/\[([^\]\n]+)\]\(([^)\n]+)\)/g, '<a style="color:#0891B2;text-decoration:underline;" href="$2">$1</a>')
-
-  // 分割线 ---
-  html = html.replace(/^---$/gm, '<hr style="border:none;border-top:4rpx solid #e2e8f0;margin:24rpx 0;display:block;" />')
-
-  // 引用 &gt; text (已经被转义成 &gt;)
-  html = html.replace(/^&gt; (.+)$/gm, '<blockquote style="border-left:6rpx solid #0891B2;padding-left:16rpx;margin:16rpx 0;color:#64748B;display:block;">$1</blockquote>')
-
-  // 无序列表 - item
-  html = html.replace(/^- (.+)$/gm, '<li style="margin:4rpx 0;display:list-item;">• $1</li>')
-
-  // 有序列表 1. item
-  html = html.replace(/^\d+\. (.+)$/gm, '<li style="margin:4rpx 0;display:list-item;">$1</li>')
-
-  // 表格简单处理 - 转换为简单的文本格式
-  html = html.replace(/\|(.+)\|\n\|[-:| ]+\|\n((?:\|.+\|\n?)+)/g, (match, header, body) => {
-    const headers = header.split('|').filter(h => h.trim())
-    const rows = body.trim().split('\n').map(row => row.split('|').filter(c => c.trim()))
-
-    let tableHtml = '<div style="margin:16rpx 0;display:block;overflow-x:auto;">'
-    tableHtml += '<div style="display:flex;background:#f1f5f9;padding:8rpx;font-weight:600;">'
-    headers.forEach(h => {
-      tableHtml += `<span style="flex:1;padding:8rpx;">${h.trim()}</span>`
-    })
-    tableHtml += '</div>'
-
-    rows.forEach(row => {
-      tableHtml += '<div style="display:flex;padding:8rpx;border-bottom:1rpx solid #e2e8f0;">'
-      row.forEach(cell => {
-        tableHtml += `<span style="flex:1;padding:8rpx;">${cell.trim()}</span>`
-      })
-      tableHtml += '</div>'
-    })
-    tableHtml += '</div>'
-    return tableHtml
-  })
-
-  // 换行处理：连续两个换行符变成段落分隔
-  const paragraphs = html.split(/\n\n+/)
-
-  html = paragraphs.map(p => {
-    p = p.trim()
-    if (!p) return ''
-
-    // 如果已经是块级元素，不再包装
-    if (p.match(/^<(h[1-6]|p|pre|blockquote|hr|div|ul|ol|li)/)) {
-      // 处理单个换行符
-      return p.replace(/\n/g, '<br/>')
+    if (typeof data === 'object' && data !== null) {
+      text = data.text || ''
+      lang = data.lang || ''
+    } else if (typeof data === 'string') {
+      text = data
     }
 
-    // 单个换行符变成 <br/>
-    p = p.replace(/\n/g, '<br/>')
+    // 始终转义代码内容
+    const codeContent = escapeHtml(text.replace(/\n$/, ''))
 
-    return `<p style="margin:8rpx 0;display:block;">${p}</p>`
-  }).join('')
+    if (lang) {
+      const langLabel = escapeHtml(lang)
+      return `<div style="background:#f5f5f5;padding:16rpx;border-radius:8rpx;margin:16rpx 0;"><div style="color:#666;font-size:24rpx;margin-bottom:8rpx;">${langLabel}</div><code style="font-family:monospace;white-space:pre-wrap;word-break:break-all;">${codeContent}</code></div>`
+    }
+    return `<div style="background:#f5f5f5;padding:16rpx;border-radius:8rpx;margin:16rpx 0;"><code style="font-family:monospace;white-space:pre-wrap;word-break:break-all;">${codeContent}</code></div>`
+  }
 
-  return html
+  // 行内代码：转义内容
+  renderer.codespan = function(data) {
+    const text = typeof data === 'object' ? (data.text || '') : data
+    const escaped = escapeHtml(text)
+    return `<code style="background:#f5f5f5;padding:4rpx 8rpx;border-radius:4rpx;font-family:monospace;">${escaped}</code>`
+  }
+
+  // 标题：添加样式
+  renderer.heading = function(data) {
+    if (typeof data !== 'object' || !data.tokens) {
+      return `<h${data.depth || 1}>${escapeHtml(data.text || '')}</h${data.depth || 1}>`
+    }
+    const text = this.parser.parseInline(data.tokens)
+    const depth = data.depth || 1
+    const sizes = ['48rpx', '40rpx', '36rpx', '32rpx', '28rpx', '24rpx']
+    const size = sizes[depth - 1] || '28rpx'
+    return `<div style="font-size:${size};font-weight:bold;margin:32rpx 0 16rpx;color:#164E63;">${text}</div>`
+  }
+
+  // 段落
+  renderer.paragraph = function(data) {
+    if (typeof data !== 'object' || !data.tokens) {
+      return `<p style="margin:16rpx 0;line-height:1.6;">${escapeHtml(data.text || '')}</p>`
+    }
+    const text = this.parser.parseInline(data.tokens)
+    return `<p style="margin:16rpx 0;line-height:1.6;">${text}</p>`
+  }
+
+  // 链接
+  renderer.link = function(data) {
+    if (typeof data !== 'object') {
+      return escapeHtml(String(data))
+    }
+    const text = data.tokens ? this.parser.parseInline(data.tokens) : escapeHtml(data.text || '')
+    const href = escapeHtml(data.href || '')
+    const title = data.title ? ` title="${escapeHtml(data.title)}"` : ''
+    return `<a href="${href}"${title} style="color:#0891B2;text-decoration:underline;">${text}</a>`
+  }
+
+  // 图片
+  renderer.image = function(data) {
+    if (typeof data !== 'object') {
+      return ''
+    }
+    const src = escapeHtml(data.href || '')
+    const alt = escapeHtml(data.text || '')
+    return `<img src="${src}" alt="${alt}" style="max-width:100%;height:auto;" />`
+  }
+
+  // 列表
+  renderer.list = function(data) {
+    if (typeof data !== 'object') {
+      return ''
+    }
+    const tag = data.ordered ? 'ol' : 'ul'
+    const startAttr = data.ordered && data.start !== 1 ? ` start="${data.start}"` : ''
+    let body = ''
+    if (Array.isArray(data.items)) {
+      body = data.items.map(item => {
+        const itemText = item.tokens ? this.parser.parse(item.tokens) : escapeHtml(item.text || '')
+        return `<li style="margin:8rpx 0;line-height:1.6;">${itemText}</li>`
+      }).join('')
+    }
+    return `<${tag}${startAttr} style="margin:16rpx 0;padding-left:32rpx;">${body}</${tag}>`
+  }
+
+  // 引用块
+  renderer.blockquote = function(data) {
+    if (typeof data !== 'object' || !data.tokens) {
+      return `<div style="margin:16rpx 0;padding:16rpx 24rpx;background:#f8f8f8;border-left:8rpx solid #0891B2;color:#666;">${escapeHtml(data.text || '')}</div>`
+    }
+    const body = this.parser.parse(data.tokens)
+    return `<div style="margin:16rpx 0;padding:16rpx 24rpx;background:#f8f8f8;border-left:8rpx solid #0891B2;color:#666;">${body}</div>`
+  }
+
+  // 强调
+  renderer.strong = function(data) {
+    if (typeof data !== 'object' || !data.tokens) {
+      return `<strong style="font-weight:bold;">${escapeHtml(data.text || '')}</strong>`
+    }
+    return `<strong style="font-weight:bold;">${this.parser.parseInline(data.tokens)}</strong>`
+  }
+
+  renderer.em = function(data) {
+    if (typeof data !== 'object' || !data.tokens) {
+      return `<em style="font-style:italic;">${escapeHtml(data.text || '')}</em>`
+    }
+    return `<em style="font-style:italic;">${this.parser.parseInline(data.tokens)}</em>`
+  }
+
+  // 删除线
+  renderer.del = function(data) {
+    if (typeof data !== 'object' || !data.tokens) {
+      return `<del style="text-decoration:line-through;color:#999;">${escapeHtml(data.text || '')}</del>`
+    }
+    return `<del style="text-decoration:line-through;color:#999;">${this.parser.parseInline(data.tokens)}</del>`
+  }
+
+  // 水平线
+  renderer.hr = function() {
+    return `<div style="height:2rpx;background:#e5e7eb;margin:32rpx 0;"></div>`
+  }
+
+  // 文本
+  renderer.text = function(data) {
+    if (typeof data !== 'object') {
+      return escapeHtml(String(data))
+    }
+    if (data.tokens && data.tokens.length > 0) {
+      return this.parser.parseInline(data.tokens)
+    }
+    return data.escaped ? (data.text || '') : escapeHtml(data.text || '')
+  }
+
+  return renderer
+}
+
+// 配置 marked
+marked.setOptions({
+  gfm: true,
+  breaks: true,
+  renderer: createRichTextRenderer()
+})
+
+/**
+ * 解析 Markdown 为 HTML
+ */
+export const parseMarkdown = (text) => {
+  // 严格类型检查
+  if (text === null || text === undefined) {
+    return ''
+  }
+
+  // 强制转换为字符串
+  const input = String(text)
+
+  if (!input) {
+    return ''
+  }
+
+  try {
+    const result = marked.parse(input)
+    return result || ''
+  } catch (error) {
+    console.error('Markdown 解析失败:', error.message)
+    // 降级处理：返回转义后的文本
+    return escapeHtml(input).replace(/\n/g, '<br/>')
+  }
+}
+
+/**
+ * 安全解析方法
+ */
+export const safeParseForRichText = (text, existingHtml = '') => {
+  if (existingHtml) {
+    return existingHtml
+  }
+
+  if (!text) return ''
+
+  const input = String(text)
+
+  // 超长内容简化处理
+  if (input.length > 50000) {
+    console.warn('内容过长，使用简化处理')
+    return escapeHtml(input).replace(/\n/g, '<br/>')
+  }
+
+  return parseMarkdown(input)
+}
+
+/**
+ * 解析内联 Markdown
+ */
+export const parseInlineMarkdown = (text) => {
+  if (!text) return ''
+
+  const input = String(text)
+
+  try {
+    return marked.parseInline(input) || ''
+  } catch (error) {
+    console.error('内联 Markdown 解析失败:', error)
+    return escapeHtml(input)
+  }
+}
+
+/**
+ * 清理 HTML 标签
+ */
+export const stripHtml = (html) => {
+  if (!html) return ''
+  return String(html)
+    .replace(/<[^>]+>/g, '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
 }
 
 export default {
-  parseMarkdown
+  parseMarkdown,
+  parseInlineMarkdown,
+  safeParseForRichText,
+  stripHtml
 }

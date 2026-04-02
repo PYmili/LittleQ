@@ -6,9 +6,6 @@ import config from '../config/api.config.json'
 
 /**
  * 解析 SSE 数据，提取 data: 后的内容
- * 规则：
- * - data:后面任何数据不可丢失或更改，包括空格
- * - data:后面没有内容时，代表换行\n
  * @param {string} text SSE 文本
  * @returns {Array<{content: string, isDone: boolean}>} 解析结果数组
  */
@@ -19,22 +16,16 @@ const parseSSEChunk = (text) => {
   const lines = text.split('\n')
 
   for (const line of lines) {
-    // 只去掉行首空白用于判断
     const trimmed = line.trimStart()
 
-    // 检查是否是 data: 开头
     if (trimmed.startsWith('data:')) {
-      // 获取 data: 后的原始内容（保留所有空格和特殊字符）
       const content = trimmed.slice(5)
 
       if (content === '[DONE]') {
-        // 结束标记
         results.push({ content: '', isDone: true })
       } else if (content === '') {
-        // 空 data: 行 = 换行符
         results.push({ content: '\n', isDone: false })
       } else {
-        // 保留原始内容，不做任何修改
         results.push({ content, isDone: false })
       }
     }
@@ -44,53 +35,72 @@ const parseSSEChunk = (text) => {
 }
 
 /**
+ * 解码 ArrayBuffer 为字符串
+ * @param {ArrayBuffer} buffer ArrayBuffer 数据
+ * @returns {string} 解码后的字符串
+ */
+const decodeArrayBuffer = (buffer) => {
+  try {
+    // 使用 TextDecoder 解码（推荐）
+    if (typeof TextDecoder !== 'undefined') {
+      return new TextDecoder('utf-8').decode(buffer)
+    }
+    // 兜底方案：手动解码
+    const uint8Array = new Uint8Array(buffer)
+    let result = ''
+    for (let i = 0; i < uint8Array.length; i++) {
+      result += String.fromCharCode(uint8Array[i])
+    }
+    // 处理 UTF-8 多字节字符
+    return decodeURIComponent(escape(result))
+  } catch (e) {
+    console.error('解码 ArrayBuffer 失败:', e)
+    return ''
+  }
+}
+
+/**
  * 发送聊天消息（流式响应）
  * @param {Object} options 配置项
- * @param {string} options.message 用户消息
- * @param {string} options.session 会话 ID
- * @param {string} options.userId 用户 ID
- * @param {Function} options.onMessage 收到消息片段时的回调
- * @param {Function} options.onComplete 完成时的回调
- * @param {Function} options.onError 错误时的回调
  * @returns {Object} 包含 abort 方法可中断请求
  */
 export const sendMessageStream = (options) => {
-  const { message, session, userId, onMessage, onComplete, onError } = options
+  const { message, sessionId, userId, token, onMessage, onComplete, onError } = options
   const url = `${config.baseUrl}${config.chatEndpoint}`
 
   let isCompleted = false
+  let buffer = '' // 用于存储未完整的数据块
+
+  // 构建请求头
+  const headers = {
+    'Content-Type': 'application/json',
+    'Accept': 'text/event-stream'
+  }
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`
+  }
 
   const requestTask = uni.request({
     url: url,
     method: 'POST',
     data: {
       message: message,
-      session: session,
+      sessionId: sessionId,
       userId: userId
     },
-    header: {
-      'Content-Type': 'application/json',
-      'Accept': 'text/event-stream'
-    },
+    header: headers,
     timeout: 120000,
-    responseType: 'text',
+    responseType: 'arraybuffer', // 关键：使用 arraybuffer 以支持流式
+    enableChunked: true, // 启用分块传输
     success: (res) => {
       if (isCompleted) return
 
       if (res.statusCode === 200) {
-        // 解析完整响应
-        if (typeof res.data === 'string' && res.data.length > 0) {
-          const results = parseSSEChunk(res.data)
-          for (const result of results) {
-            if (result.isDone) {
-              // 结束标记，忽略
-            } else if (result.content) {
-              onMessage && onMessage(result.content)
-            }
-          }
-        }
+        // 请求成功完成
         isCompleted = true
         onComplete && onComplete()
+      } else if (res.statusCode === 401) {
+        onError && onError(new Error('请先登录'))
       } else {
         onError && onError(new Error(`请求失败: ${res.statusCode}`))
       }
@@ -102,6 +112,42 @@ export const sendMessageStream = (options) => {
           icon: 'none'
         })
         onError && onError(err)
+      }
+    }
+  })
+
+  // 监听分块数据 - 实现真正的流式响应
+  requestTask.onChunkReceived((response) => {
+    if (isCompleted) return
+
+    // 解码收到的数据块
+    const chunk = decodeArrayBuffer(response.data)
+    if (!chunk) return
+
+    // 将新数据追加到缓冲区
+    buffer += chunk
+
+    // 尝试解析完整的 SSE 消息
+    // SSE 消息以双换行符分隔
+    const messages = buffer.split('\n\n')
+
+    // 最后一个可能是不完整的，保留在缓冲区
+    buffer = messages.pop() || ''
+
+    // 处理完整的消息
+    for (const msg of messages) {
+      if (!msg.trim()) continue
+
+      const results = parseSSEChunk(msg)
+      for (const result of results) {
+        if (result.isDone) {
+          // 收到结束标记
+          isCompleted = true
+          onComplete && onComplete()
+          return
+        } else if (result.content) {
+          onMessage && onMessage(result.content)
+        }
       }
     }
   })

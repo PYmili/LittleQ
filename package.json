@@ -11,8 +11,6 @@
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
-    "marked": "^17.0.5",
-    "mp-html": "^2.5.2",
     "pinia": "^3.0.4"
   }
 }

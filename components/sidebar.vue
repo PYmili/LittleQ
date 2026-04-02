@@ -21,29 +21,37 @@
       <!-- 会话列表 -->
       <scroll-view class="session-list" scroll-y>
         <view class="session-list-inner">
-          <view
-            class="session-item"
-            :class="{ active: session.id === currentSessionId }"
-            v-for="session in sessions"
-            :key="session.id"
-            @click="handleSelectSession(session.id)"
-          >
-            <view class="session-info">
-              <text class="session-title">{{ session.title }}</text>
-              <text class="session-time">{{ formatTime(session.updatedAt) }}</text>
-            </view>
-            <view class="session-actions">
-              <view class="action-btn delete-btn" @click.stop="handleDeleteSession(session.id)">
-                <text class="action-icon">🗑️</text>
-              </view>
-            </view>
+          <!-- 加载中 -->
+          <view class="loading-state" v-if="isLoading">
+            <text class="loading-text">加载中...</text>
           </view>
 
-          <!-- 空状态 -->
-          <view class="empty-state" v-if="sessions.length === 0">
-            <text class="empty-text">暂无会话</text>
-            <text class="empty-hint">点击上方按钮创建新对话</text>
-          </view>
+          <!-- 会话项 -->
+          <template v-else>
+            <view
+              class="session-item"
+              :class="{ active: session.sessionId === currentSessionId }"
+              v-for="session in sessions"
+              :key="session.sessionId"
+              @click="handleSelectSession(session.sessionId)"
+            >
+              <view class="session-info">
+                <text class="session-title">{{ session.title }}</text>
+                <text class="session-time">{{ formatTime(session.updatedAt) }}</text>
+              </view>
+              <view class="session-actions">
+                <view class="action-btn delete-btn" @click.stop="handleDeleteSession(session.sessionId)">
+                  <text class="action-icon">🗑️</text>
+                </view>
+              </view>
+            </view>
+
+            <!-- 空状态 -->
+            <view class="empty-state" v-if="sessions.length === 0">
+              <text class="empty-text">暂无会话</text>
+              <text class="empty-hint">点击上方按钮创建新对话</text>
+            </view>
+          </template>
         </view>
       </scroll-view>
     </view>
@@ -51,8 +59,9 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
 import { useChatStore } from '@/stores/chat.js'
+import { useUserStore } from '@/stores/user.js'
 
 const props = defineProps({
   visible: {
@@ -61,31 +70,70 @@ const props = defineProps({
   }
 })
 
-const emit = defineEmits(['close'])
+const emit = defineEmits(['close', 'session-selected'])
 
 const chatStore = useChatStore()
+const userStore = useUserStore()
 
 const sessions = computed(() => chatStore.sessions)
 const currentSessionId = computed(() => chatStore.currentSessionId)
+const isLoading = computed(() => chatStore.isLoading)
+
+// 侧边栏打开时加载会话列表
+watch(() => props.visible, async (newVal) => {
+  if (newVal) {
+    await chatStore.loadSessions()
+  }
+})
 
 /**
  * 创建新会话
  */
-const handleCreateSession = () => {
-  // 确保初始化
-  chatStore.initUserId()
-  // 创建新会话
-  chatStore.createSession()
-  // 关闭侧边栏
-  emit('close')
+const handleCreateSession = async () => {
+  // 检查登录状态
+  if (!userStore.isLoggedIn) {
+    uni.showToast({
+      title: '请先登录',
+      icon: 'none'
+    })
+    uni.navigateTo({
+      url: '/pages/user/user'
+    })
+    emit('close')
+    return
+  }
+
+  uni.showLoading({ title: '创建中...' })
+  try {
+    await chatStore.createSession()
+    emit('close')
+  } catch (error) {
+    uni.showToast({
+      title: error.message || '创建失败',
+      icon: 'none'
+    })
+  } finally {
+    uni.hideLoading()
+  }
 }
 
 /**
  * 选择会话
  */
-const handleSelectSession = (sessionId) => {
-  chatStore.switchSession(sessionId)
-  emit('close')
+const handleSelectSession = async (sessionId) => {
+  uni.showLoading({ title: '加载中...' })
+  try {
+    await chatStore.switchSession(sessionId)
+    emit('session-selected')
+    emit('close')
+  } catch (error) {
+    uni.showToast({
+      title: error.message || '切换失败',
+      icon: 'none'
+    })
+  } finally {
+    uni.hideLoading()
+  }
 }
 
 /**
@@ -95,9 +143,20 @@ const handleDeleteSession = (sessionId) => {
   uni.showModal({
     title: '删除会话',
     content: '确定要删除这个会话吗？',
-    success: (res) => {
+    success: async (res) => {
       if (res.confirm) {
-        chatStore.deleteSession(sessionId)
+        uni.showLoading({ title: '删除中...' })
+        try {
+          await chatStore.deleteSession(sessionId)
+          uni.showToast({ title: '删除成功', icon: 'success' })
+        } catch (error) {
+          uni.showToast({
+            title: error.message || '删除失败',
+            icon: 'none'
+          })
+        } finally {
+          uni.hideLoading()
+        }
       }
     }
   })
@@ -228,6 +287,18 @@ $border-color: #E5E7EB;
 .session-list-inner {
   padding: 0 24rpx 24rpx 24rpx;
   box-sizing: border-box;
+}
+
+.loading-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 60rpx 32rpx;
+}
+
+.loading-text {
+  font-size: 28rpx;
+  color: #94A3B8;
 }
 
 .session-item {
