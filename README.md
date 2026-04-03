@@ -20,6 +20,7 @@ LittleQ（小Q）是一个 AI 智能助手后端服务，支持流式对话、�
 | Spring AI | 1.1.3 | AI 集成框架 |
 | MyBatis Plus | 3.5.15 | ORM 框架 |
 | Sa-Token | 1.44.0 | 认证授权框架 |
+| OkHttp | 4.12.0 | HTTP 客户端 |
 | MySQL | 8.x | 数据库 |
 | Lombok | 1.18.44 | 代码简化 |
 
@@ -27,7 +28,8 @@ LittleQ（小Q）是一个 AI 智能助手后端服务，支持流式对话、�
 
 - **用户模块**：注册、登录、登出，JWT Token 认证
 - **会话模块**：会话 CRUD、消息历史管理、清除消息
-- **AI 聊天模块**：SSE 流式响应、多轮对话上下文保持
+- **AI 聊天模块**：SSE 流式响应、多轮对话上下文保持、工具调用
+- **AI 工具**：文件操作、命令执行、HTTP 请求
 - **安全配置**：CORS 跨域、环境变量隔离、敏感文件忽略
 
 ## 项目结构
@@ -43,6 +45,12 @@ LittleQ/
 │   ├── users.sql                  # 用户表
 │   └── sessions.sql               # 会话表
 ├── src/main/java/io/github/pymili/littleq/
+│   ├── ai/                         # AI 工具模块
+│   │   ├── ToolRegister.java       # 工具注册中心
+│   │   └── tool/                   # 工具实现
+│   │       ├── FileTool.java       # 文件操作工具
+│   │       ├── CommandTool.java    # 命令执行工具
+│   │       └── HttpTool.java       # HTTP 请求工具
 │   ├── config/                    # 配置类
 │   │   ├── ai/                    # AI 配置
 │   │   ├── CorsConfig.java        # 跨域配置

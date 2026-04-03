@@ -1,6 +1,6 @@
 # AI 聊天模块 API
 
-> AI 对话接口，支持 SSE 流式响应
+> AI 对话接口，支持 SSE 流式响应和普通响应
 
 > ⚠️ 需要在请求头中携带有效的 token
 
@@ -10,11 +10,12 @@
 
 | 接口 | 方法 | 说明 |
 |------|------|------|
-| [AI 对话](#ai-对话) | POST | 与 AI 进行对话 |
+| [AI 流式对话](#ai-流式对话) | POST | SSE 流式响应对话 |
+| [AI 普通对话](#ai-普通对话) | POST | 同步获取完整响应 |
 
 ---
 
-## AI 对话
+## AI 流式对话
 
 发送消息与 AI 进行对话，返回 SSE 流式响应。
 
@@ -67,20 +68,13 @@ data: 吗？
 - 如果会话不存在，将返回错误响应
 - 历史消息会作为上下文传入 AI 模型，实现多轮对话
 - 用户消息和 AI 回复会自动保存到会话中
+- AI 可调用已注册的工具（文件操作、命令执行、HTTP请求等）
 
 ### 客户端示例
 
-**JavaScript (EventSource)**:
+**JavaScript (fetch)**:
 
 ```javascript
-const eventSource = new EventSource('/ai/chat', {
-  headers: {
-    'Authorization': 'Bearer <token>',
-    'Content-Type': 'application/json'
-  }
-});
-
-// 注意：EventSource 不支持 POST 请求，需使用 fetch API
 async function chat(message, sessionId, userId) {
   const response = await fetch('/ai/chat', {
     method: 'POST',
@@ -126,7 +120,53 @@ def chat(message, session_id, user_id, token):
                 print(line.decode('utf-8'))
 ```
 
-### 错误响应
+---
+
+## AI 普通对话
+
+发送消息与 AI 进行对话，同步返回完整响应。
+
+- **URL**: `POST /ai/chat/context`
+- **认证**: 需要
+- **Content-Type**: `application/json`
+
+### 请求体
+
+```json
+{
+  "message": "string",
+  "sessionId": "string",
+  "userId": "string"
+}
+```
+
+| 字段 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| message | String | 是 | 用户消息内容 |
+| sessionId | String | 是 | 会话唯一标识（UUID），最长64字符 |
+| userId | String | 是 | 用户ID |
+
+### 响应示例
+
+**成功 (200)**:
+
+```json
+{
+  "code": 200,
+  "msg": "success",
+  "data": "你好！有什么可以帮助你的吗？"
+}
+```
+
+### 说明
+
+- 同步等待 AI 生成完整回复后一次性返回
+- 适用于需要一次性获取完整响应的场景
+- 用户消息和 AI 回复会自动保存到会话中
+
+---
+
+## 错误响应
 
 **未登录 (401)**:
 
@@ -157,3 +197,34 @@ def chat(message, session_id, user_id, token):
   "data": null
 }
 ```
+
+---
+
+## AI 工具调用
+
+AI 在对话过程中可自动调用以下工具：
+
+### 文件操作工具 (FileTool)
+
+| 工具名 | 说明 |
+|--------|------|
+| `read_file` | 读取指定路径的文件内容 |
+| `list_directory` | 列出目录下的文件和子目录 |
+| `create_file` | 创建新文件并写入内容 |
+| `delete_file` | 删除指定的文件 |
+
+### 命令执行工具 (CommandTool)
+
+| 工具名 | 说明 |
+|--------|------|
+| `powershell_execute` | 执行 Windows PowerShell 命令 |
+| `cmd_execute` | 执行 Windows CMD 命令 |
+
+### HTTP 请求工具 (HttpTool)
+
+| 工具名 | 说明 |
+|--------|------|
+| `http_get` | 发送 HTTP GET 请求 |
+| `http_post` | 发送 HTTP POST 请求 |
+| `http_put` | 发送 HTTP PUT 请求 |
+| `http_delete` | 发送 HTTP DELETE 请求 |
