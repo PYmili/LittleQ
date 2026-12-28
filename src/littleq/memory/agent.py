@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from dataclasses import dataclass
 from typing import Literal
 
@@ -16,6 +17,7 @@ from littleq.memory.store import (
 
 MEMORY_PREVIEW_CHARS = 800
 MAX_SEARCH_LIMIT = 50
+_STORAGE_ERRORS = (MemoryStoreError, sqlite3.Error, RuntimeError, OverflowError)
 
 
 class MemoryUpdateResult(BaseModel):
@@ -50,8 +52,12 @@ def _layer_label(layer: str) -> str:
     return "表层" if layer == "surface" else "深层"
 
 
-def _store_error(exc: MemoryStoreError) -> dict[str, object]:
-    return {"ok": False, "error": str(exc), "summary": f"记忆操作失败：{exc}"}
+def _store_error(exc: Exception) -> dict[str, object]:
+    if isinstance(exc, MemoryStoreError):
+        detail = str(exc)
+    else:
+        detail = "记忆存储暂不可用"
+    return {"ok": False, "error": detail, "summary": f"记忆操作失败：{detail}"}
 
 
 def _not_found(memory_id: int) -> dict[str, object]:
@@ -76,7 +82,7 @@ def register_memory_tools(agent: Agent) -> None:
         clamped = max(1, min(limit, MAX_SEARCH_LIMIT))
         try:
             records = ctx.deps.store.search(query, layer=layer, limit=clamped)
-        except MemoryStoreError as exc:
+        except _STORAGE_ERRORS as exc:
             return _store_error(exc)
         items = [_preview_payload(record) for record in records]
         return {
@@ -90,7 +96,7 @@ def register_memory_tools(agent: Agent) -> None:
         """按 id 读取一条记忆的完整内容；修改或删除前可先用它确认目标。"""
         try:
             record = ctx.deps.store.get(memory_id)
-        except MemoryStoreError as exc:
+        except _STORAGE_ERRORS as exc:
             return _store_error(exc)
         if record is None:
             return _not_found(memory_id)
@@ -121,7 +127,7 @@ def register_memory_tools(agent: Agent) -> None:
                 importance=importance,
                 deep_ids=tuple(deep_ids or ()),
             )
-        except MemoryStoreError as exc:
+        except _STORAGE_ERRORS as exc:
             return _store_error(exc)
         return {
             "ok": True,
@@ -147,7 +153,7 @@ def register_memory_tools(agent: Agent) -> None:
                 importance=importance,
                 deep_ids=None if deep_ids is None else tuple(deep_ids),
             )
-        except MemoryStoreError as exc:
+        except _STORAGE_ERRORS as exc:
             return _store_error(exc)
         if record is None:
             return _not_found(memory_id)
@@ -162,7 +168,7 @@ def register_memory_tools(agent: Agent) -> None:
         """删除一条记忆；只用于清理重复、过期或用户明确要求忘记的内容。"""
         try:
             deleted = ctx.deps.store.delete(memory_id)
-        except MemoryStoreError as exc:
+        except _STORAGE_ERRORS as exc:
             return _store_error(exc)
         if not deleted:
             return _not_found(memory_id)
@@ -180,12 +186,17 @@ def register_memory_tools(agent: Agent) -> None:
     ) -> dict[str, object]:
         """把一条表层记忆关联到一条深层记忆，便于从精简总结追溯完整细节。"""
         try:
-            ctx.deps.store.link(surface_id, deep_id)
-        except MemoryStoreError as exc:
+            created = ctx.deps.store.link(surface_id, deep_id)
+        except _STORAGE_ERRORS as exc:
             return _store_error(exc)
         return {
             "ok": True,
-            "summary": f"已关联表层记忆 {surface_id} 与深层记忆 {deep_id}",
+            "created": created,
+            "summary": (
+                f"已关联表层记忆 {surface_id} 与深层记忆 {deep_id}"
+                if created
+                else "这两条记忆已经关联"
+            ),
         }
 
     @agent.tool
@@ -197,7 +208,7 @@ def register_memory_tools(agent: Agent) -> None:
         """取消一条表层记忆与一条深层记忆之间的关联。"""
         try:
             removed = ctx.deps.store.unlink(surface_id, deep_id)
-        except MemoryStoreError as exc:
+        except _STORAGE_ERRORS as exc:
             return _store_error(exc)
         summary = (
             f"已取消表层记忆 {surface_id} 与深层记忆 {deep_id} 的关联"

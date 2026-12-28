@@ -686,10 +686,13 @@ def _build_agent(model: Any) -> Agent:
             logger.exception("memory agent failed session_id=%s", ctx.deps.session_id)
             return {"ok": False, "error": str(exc), "summary": f"记忆管理失败：{exc}"}
         ctx.deps.memory_reviewed = True
+        summary = (result.output.summary or "").strip()[:500]
+        if not summary:
+            summary = "记忆已更新" if result.output.changed else "记忆未修改"
         return {
             "ok": True,
             "changed": result.output.changed,
-            "summary": (result.output.summary or "记忆已更新")[:500],
+            "summary": summary,
         }
 
     return agent

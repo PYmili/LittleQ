@@ -21,11 +21,13 @@ MAX_TITLE_CHARS = 80
 MIN_IMPORTANCE = 1
 MAX_IMPORTANCE = 5
 DEFAULT_IMPORTANCE = 3
+MAX_LINKS_PER_MEMORY = 100
 
 _MAX_LIST_LIMIT = 200
 _MAX_SEARCH_LIMIT = 50
 _MAX_FTS_TERMS = 24
-_CHUNK_PATTERN = re.compile("[A-Za-z0-9_]+|[\u4e00-\u9fff]+")
+_MAX_SQLITE_INT = 2**63 - 1
+_CHUNK_PATTERN = re.compile(r"[^\s\W]+", re.UNICODE)
 _MEMORY_COLUMNS = "id, layer, title, content, importance, created_at, updated_at"
 
 SCHEMA = """
@@ -171,14 +173,16 @@ def _validate_limit(limit: object, max_value: int) -> int:
 def _validate_offset(offset: object) -> int:
     if isinstance(offset, bool) or not isinstance(offset, int):
         raise MemoryValidationError("offset 必须是整数")
-    if offset < 0:
-        raise MemoryValidationError("offset 不能小于 0")
+    if offset < 0 or offset > _MAX_SQLITE_INT:
+        raise MemoryValidationError(f"offset 必须在 0..{_MAX_SQLITE_INT} 之间")
     return offset
 
 
 def _validate_memory_id(memory_id: object) -> int:
     if isinstance(memory_id, bool) or not isinstance(memory_id, int):
         raise MemoryValidationError("memory id 必须是整数")
+    if memory_id < 1 or memory_id > _MAX_SQLITE_INT:
+        raise MemoryValidationError(f"memory id 必须在 1..{_MAX_SQLITE_INT} 之间")
     return memory_id
 
 
@@ -198,9 +202,15 @@ def _normalize_deep_ids(deep_ids: object) -> list[int]:
     for item in deep_ids:
         if isinstance(item, bool) or not isinstance(item, int):
             raise MemoryValidationError("deep_ids 只能包含整数")
+        if item < 1 or item > _MAX_SQLITE_INT:
+            raise MemoryValidationError(f"deep_ids 中的 id 必须在 1..{_MAX_SQLITE_INT} 之间")
         if item not in seen:
             seen.add(item)
             normalized.append(item)
+            if len(normalized) > MAX_LINKS_PER_MEMORY:
+                raise MemoryValidationError(
+                    f"单条表层记忆最多关联 {MAX_LINKS_PER_MEMORY} 条深层记忆"
+                )
     return normalized
 
 
@@ -269,11 +279,21 @@ class MemoryStore:
             conn.close()
 
     def _init_fts(self, conn: sqlite3.Connection) -> None:
+        existed = (
+            conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'memories_fts'"
+            ).fetchone()
+            is not None
+        )
         try:
             conn.executescript(FTS_SCHEMA)
         except sqlite3.OperationalError:
             self._fts_available = False
             return
+        if not existed:
+            has_memories = conn.execute("SELECT 1 FROM memories LIMIT 1").fetchone() is not None
+            if has_memories:
+                conn.execute("INSERT INTO memories_fts(memories_fts) VALUES('rebuild')")
         self._fts_available = True
 
     def _check_open(self) -> None:
@@ -385,7 +405,10 @@ class MemoryStore:
         self._check_open()
         target_id = _validate_memory_id(memory_id)
         with self._write_connection() as conn:
-            row = conn.execute("SELECT layer FROM memories WHERE id = ?", (target_id,)).fetchone()
+            row = conn.execute(
+                "SELECT layer, title, content, importance FROM memories WHERE id = ?",
+                (target_id,),
+            ).fetchone()
             if row is None:
                 return None
             layer = _validate_layer(row["layer"])
@@ -395,27 +418,37 @@ class MemoryStore:
             new_content = None if content is None else _validate_content(content, layer)
             new_importance = None if importance is None else _validate_importance(importance)
             target_ids: list[int] | None = None
+            links_changed = False
             if deep_ids is not None:
                 target_ids = _normalize_deep_ids(deep_ids)
                 self._validate_deep_targets(conn, target_ids)
+                current_ids = [
+                    link["deep_id"]
+                    for link in conn.execute(
+                        "SELECT deep_id FROM memory_links WHERE surface_id = ? ORDER BY deep_id",
+                        (target_id,),
+                    ).fetchall()
+                ]
+                links_changed = sorted(current_ids) != sorted(target_ids)
+            field_changes: list[str] = []
+            params: list[object] = []
+            for column, value, current in (
+                ("title", new_title, row["title"]),
+                ("content", new_content, row["content"]),
+                ("importance", new_importance, row["importance"]),
+            ):
+                if value is not None and value != current:
+                    field_changes.append(f"{column} = ?")
+                    params.append(value)
+            if not field_changes and not links_changed:
+                return self._fetch_record(conn, target_id)
             now = _now()
-            updates = ["updated_at = ?"]
-            params: list[object] = [now]
-            if new_title is not None:
-                updates.append("title = ?")
-                params.append(new_title)
-            if new_content is not None:
-                updates.append("content = ?")
-                params.append(new_content)
-            if new_importance is not None:
-                updates.append("importance = ?")
-                params.append(new_importance)
-            params.append(target_id)
+            updates = ["updated_at = ?", *field_changes]
             conn.execute(
                 f"UPDATE memories SET {', '.join(updates)} WHERE id = ?",
-                params,
+                [now, *params, target_id],
             )
-            if target_ids is not None:
+            if links_changed and target_ids is not None:
                 conn.execute("DELETE FROM memory_links WHERE surface_id = ?", (target_id,))
                 conn.executemany(
                     "INSERT INTO memory_links (surface_id, deep_id, created_at) VALUES (?, ?, ?)",
@@ -442,8 +475,10 @@ class MemoryStore:
                 "VALUES (?, ?, ?)",
                 (source_id, target_id, now),
             )
-            conn.execute("UPDATE memories SET updated_at = ? WHERE id = ?", (now, source_id))
-            return cursor.rowcount > 0
+            created = cursor.rowcount > 0
+            if created:
+                conn.execute("UPDATE memories SET updated_at = ? WHERE id = ?", (now, source_id))
+            return created
 
     def unlink(self, surface_id: int, deep_id: int) -> bool:
         self._check_open()
@@ -768,7 +803,7 @@ class MemoryStore:
         offset: int,
     ) -> tuple[list[sqlite3.Row], int]:
         fts_query, has_short_terms = _build_fts_query(query)
-        if self._fts_available and fts_query is not None:
+        if self._fts_available and fts_query is not None and not has_short_terms:
             try:
                 total = self._count_fts_matches(conn, fts_query, layer)
                 if total > 0:
@@ -776,9 +811,6 @@ class MemoryStore:
                     return rows, total
             except sqlite3.OperationalError:
                 pass
-            else:
-                if not has_short_terms:
-                    return [], 0
         return self._select_like_matches(conn, query=query, layer=layer, limit=limit, offset=offset)
 
     @staticmethod

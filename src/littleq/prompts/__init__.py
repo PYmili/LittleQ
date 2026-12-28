@@ -126,6 +126,7 @@ def clear_prompt_cache() -> None:
     build_identity_agent_instructions.cache_clear()
     build_safety_agent_instructions.cache_clear()
     build_plan_agent_instructions.cache_clear()
+    build_developer_agent_instructions.cache_clear()
     build_memory_agent_instructions.cache_clear()
 
 

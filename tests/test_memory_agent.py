@@ -150,6 +150,8 @@ def test_should_manage_memory_crud_and_links_through_memory_agent_tools(tmp_path
         if step == 5:
             data = _content_dict(returns[-1].content)
             assert data["ok"] is True
+            assert data["created"] is True
+            assert "已关联" in data["summary"]
             payload = {"memory_id": ids["deep_id"]}
             return ModelResponse(
                 parts=[ToolCallPart("delete_memory", json.dumps(payload, ensure_ascii=False))]
@@ -479,4 +481,78 @@ def test_should_share_request_budget_with_consolidation_and_still_finish_turn(tm
     assert not any(isinstance(event, Error) for event in events)
     assert events[-1].type == "done"
     assert memory_calls == 0
+    store.close()
+
+
+def test_should_return_tool_error_when_memory_store_is_closed(tmp_path):
+    store = MemoryStore(tmp_path / "memory.db")
+    store.close()
+
+    async def memory_fn(messages, info: AgentInfo) -> ModelResponse:
+        returns = _tool_returns(messages)
+        if not returns:
+            payload = {"layer": "surface", "content": "无法写入"}
+            return ModelResponse(
+                parts=[ToolCallPart("create_memory", json.dumps(payload, ensure_ascii=False))]
+            )
+        data = _content_dict(returns[-1].content)
+        assert data["ok"] is False
+        assert "记忆存储" in data["error"]
+        result = {"changed": False, "summary": "存储不可用"}
+        return ModelResponse(
+            parts=[
+                ToolCallPart(
+                    info.output_tools[0].name,
+                    json.dumps(result, ensure_ascii=False),
+                )
+            ]
+        )
+
+    team = _memory_team(FunctionModel(memory_fn))
+    result = asyncio.run(_run_memory(team, store, "记录内容"))
+    assert result.output.changed is False
+    assert result.output.summary == "存储不可用"
+
+
+def test_should_not_claim_memory_updated_when_summary_is_empty_and_unchanged(tmp_path):
+    store = MemoryStore(tmp_path / "memory.db")
+
+    async def memory_fn(messages, info: AgentInfo) -> ModelResponse:
+        result = {"changed": False, "summary": ""}
+        return ModelResponse(
+            parts=[
+                ToolCallPart(
+                    info.output_tools[0].name,
+                    json.dumps(result, ensure_ascii=False),
+                )
+            ]
+        )
+
+    team = _memory_team(FunctionModel(memory_fn))
+
+    async def manager_stream(messages, info: AgentInfo):
+        returns = _tool_returns(messages)
+        if not returns:
+            yield {
+                0: DeltaToolCall(
+                    "manage_memory",
+                    json.dumps({"instruction": "检查一下记忆"}, ensure_ascii=False),
+                    tool_call_id="call-manage",
+                )
+            }
+        else:
+            yield "没有需要修改的记忆"
+
+    agent = ManagerAgent(
+        FunctionModel(stream_function=manager_stream),
+        WorkerManager([]),
+        team=team,
+        memory_store=store,
+    )
+    events = asyncio.run(_collect(agent, "检查记忆"))
+    results = [event for event in events if isinstance(event, ToolResult)]
+    assert results
+    assert results[0].ok is True
+    assert results[0].output["changed"] is False
+    assert results[0].output["summary"] == "记忆未修改"
     store.close()

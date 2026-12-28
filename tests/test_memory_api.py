@@ -274,6 +274,34 @@ def test_should_paginate_with_limit_and_offset(api: tuple[TestClient, MemoryStor
         assert response.status_code == 422
 
 
+def test_should_return_422_for_out_of_range_params_and_503_for_storage_errors(
+    api: tuple[TestClient, MemoryStore],
+):
+    client, store = api
+    huge = 10**30
+    bad_requests = [
+        ("get", f"/api/memories?offset={huge}", None),
+        ("get", f"/api/memories/{huge}", None),
+        ("post", "/api/memories", {"layer": "surface", "content": "x", "deep_ids": [10**100]}),
+        (
+            "post",
+            "/api/memories",
+            {"layer": "surface", "content": "x", "deep_ids": list(range(1, 102))},
+        ),
+    ]
+    for method, url, payload in bad_requests:
+        kwargs = {"json": payload} if payload is not None else {}
+        response = getattr(client, method)(url, headers=AUTH_HEADERS, **kwargs)
+        assert response.status_code == 422, (method, url, response.text)
+        assert response.headers["cache-control"] == "no-store"
+
+    store.close()
+    response = client.get("/api/memories", headers=AUTH_HEADERS)
+    assert response.status_code == 503
+    assert response.json() == {"detail": "记忆存储暂不可用"}
+    assert response.headers["cache-control"] == "no-store"
+
+
 def test_should_wire_memory_api_into_app_with_auth_and_no_store(settings, workdir):
     store = MemoryStore(workdir / "memory.db")
     app = create_app(settings, agent=object(), memory_store=store)

@@ -417,10 +417,12 @@ def test_clear_prompt_cache_clears_all_agent_instructions(monkeypatch):
         first = [builder() for builder in builders]
         first_reads = len(reads)
         assert first_reads > 0
+        assert all(builder.cache_info().currsize == 1 for builder in builders)
         assert [builder() for builder in builders] == first
         assert len(reads) == first_reads
 
         clear_prompt_cache()
+        assert all(builder.cache_info().currsize == 0 for builder in builders)
         assert [builder() for builder in builders] == first
         assert len(reads) == first_reads * 2
     finally:

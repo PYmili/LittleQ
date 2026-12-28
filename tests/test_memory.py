@@ -10,6 +10,7 @@ from littleq.memory import (
     DEFAULT_IMPORTANCE,
     MAX_DEEP_CHARS,
     MAX_IMPORTANCE,
+    MAX_LINKS_PER_MEMORY,
     MAX_SURFACE_CHARS,
     MAX_TITLE_CHARS,
     MIN_IMPORTANCE,
@@ -19,6 +20,7 @@ from littleq.memory import (
     MemoryValidationError,
     RecallResult,
 )
+from littleq.memory.store import SCHEMA
 
 
 @pytest.fixture
@@ -327,6 +329,10 @@ def test_should_search_chinese_english_short_and_layer(store: MemoryStore):
     deep_coffee = store.create("deep", "用户每天早上喝拿铁咖啡，偏好燕麦奶。", title="饮品偏好")
     cat = store.create("surface", "家里养了一只猫，名叫年糕")
     english = store.create("deep", "The user likes latte every morning.", title="Latte")
+    python_tut = store.create("surface", "Python 教程")
+    shop = store.create("surface", "周末去咖啡店")
+    kana = store.create("surface", "ユーザーはコーヒーが好き")
+    accent = store.create("surface", "User prefers café au lait")
 
     results = store.search("拿铁")
     assert {item.id for item in results} == {coffee.id, deep_coffee.id}
@@ -340,6 +346,12 @@ def test_should_search_chinese_english_short_and_layer(store: MemoryStore):
     assert [item.id for item in store.search("猫")] == [cat.id]
     assert [item.id for item in store.search("latte")] == [english.id]
     assert [item.id for item in store.search("LATTE")] == [english.id]
+    mixed = store.search("Python 咖啡")
+    assert {item.id for item in mixed} >= {python_tut.id, coffee.id, deep_coffee.id}
+    mixed_short = store.search("咖啡店 猫")
+    assert {item.id for item in mixed_short} == {shop.id, cat.id}
+    assert [item.id for item in store.search("コーヒー")] == [kana.id]
+    assert [item.id for item in store.search("café")] == [accent.id]
     assert store.search("   ") == []
 
     with pytest.raises(MemoryValidationError):
@@ -466,6 +478,68 @@ def test_should_persist_across_reopen(workdir: Path):
         assert [item.id for item in second.search("持久内")] == [record.id]
     finally:
         second.close()
+
+
+def test_should_backfill_fts_when_opening_legacy_rows_without_index(workdir: Path):
+    db_path = workdir / "legacy.db"
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.executescript(SCHEMA)
+        now = "2026-12-28T00:00:00+00:00"
+        conn.execute(
+            "INSERT INTO memories (layer, title, content, importance, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            ("surface", "", "用户喜欢拿铁咖啡", 3, now, now),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    store = MemoryStore(db_path)
+    try:
+        found = store.search("拿铁咖啡")
+        assert len(found) == 1
+        assert found[0].content == "用户喜欢拿铁咖啡"
+    finally:
+        store.close()
+
+
+def test_should_reject_out_of_range_ids_offsets_and_excessive_links(store: MemoryStore):
+    deep = store.create("deep", "深层", title="深层")
+    with pytest.raises(MemoryValidationError):
+        store.get(2**63)
+    with pytest.raises(MemoryValidationError):
+        store.get(0)
+    with pytest.raises(MemoryValidationError):
+        store.list(offset=2**63)
+    with pytest.raises(MemoryValidationError):
+        store.create("surface", "表层", deep_ids=[10**100])
+    with pytest.raises(MemoryValidationError):
+        store.create("surface", "表层", deep_ids=list(range(1, MAX_LINKS_PER_MEMORY + 2)))
+    with pytest.raises(MemoryValidationError):
+        store.update(deep.id, deep_ids=[deep.id])
+
+
+def test_should_not_bump_timestamp_on_noop_update_or_duplicate_link(store: MemoryStore):
+    surface = store.create("surface", "表层内容")
+    deep = store.create("deep", "深层内容", title="深层")
+
+    assert store.link(surface.id, deep.id) is True
+    linked = store.get(surface.id)
+    assert linked is not None
+    assert store.link(surface.id, deep.id) is False
+    duplicate = store.get(surface.id)
+    assert duplicate is not None
+    assert duplicate.updated_at == linked.updated_at
+
+    no_fields = store.update(surface.id)
+    assert no_fields is not None
+    assert no_fields.updated_at == linked.updated_at
+    same_content = store.update(surface.id, content="表层内容")
+    assert same_content is not None
+    assert same_content.updated_at == linked.updated_at
+    same_links = store.update(surface.id, deep_ids=[deep.id])
+    assert same_links is not None
+    assert same_links.updated_at == linked.updated_at
 
 
 def test_should_close_idempotently_and_guard_later_operations(store: MemoryStore):
