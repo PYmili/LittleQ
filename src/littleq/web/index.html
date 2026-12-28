@@ -66,7 +66,7 @@
               <span id="conn-badge-text">未连接</span>
             </div>
             <button id="connect-btn" type="button" class="btn btn-quiet">连接</button>
-            <button id="settings-toggle" type="button" class="btn btn-quiet btn-icon-compact" aria-expanded="false" aria-controls="conn-settings">
+            <button id="settings-toggle" type="button" class="btn btn-quiet btn-icon-compact" aria-label="连接设置" aria-expanded="false" aria-controls="conn-settings">
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M4 7h8M16 7h4M4 17h4M12 17h8" />
                 <circle cx="14" cy="7" r="2" />
@@ -129,9 +129,9 @@
       </div>
 
       <nav class="view-tabs" aria-label="视图切换">
-        <button type="button" class="view-tab is-active" data-view="chat" aria-pressed="true">对话</button>
-        <button type="button" class="view-tab" data-view="team" aria-pressed="false">团队</button>
-        <button type="button" class="view-tab" data-view="activity" aria-pressed="false">轨迹</button>
+        <button type="button" class="view-tab is-active" data-view="chat" aria-controls="chat-panel" aria-pressed="true">对话</button>
+        <button type="button" class="view-tab" data-view="team" aria-controls="agent-team" aria-pressed="false">团队</button>
+        <button type="button" class="view-tab" data-view="activity" aria-controls="activity-panel" aria-pressed="false">轨迹</button>
       </nav>
 
       <main class="workspace">
@@ -306,7 +306,7 @@
           </section>
         </aside>
 
-        <section class="panel chat-panel" aria-labelledby="chat-title">
+        <section id="chat-panel" class="panel chat-panel" aria-labelledby="chat-title">
           <header class="panel-head chat-head">
             <div class="panel-heading">
               <h2 id="chat-title">对话</h2>

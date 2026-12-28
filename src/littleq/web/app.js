@@ -187,6 +187,7 @@
   let streamMsg = null;
   let thinkingRow = null;
   let activeTurn = 0;
+  let savedChatScroll = null;
 
   const activityEntries = new Map();
   const allActivityEntries = new Set();
@@ -363,15 +364,16 @@
     const working = AGENT_ORDER.filter(
       (id) => agentStates[id] && agentStates[id].pending.size > 0
     );
+    let nextText = busy ? "Manager 正在思考" : "Manager 待命";
     if (working.length > 0) {
       const names = working.slice(0, 2).map((id) => AGENT_ROLES[id].tag).join(" · ");
       const suffix = working.length > 2 ? ` +${working.length - 2}` : "";
-      els.relayStatus.textContent = `接力中 · ${names}${suffix}`;
-      els.relayStatus.classList.add("is-active");
-      return;
+      nextText = `接力中 · ${names}${suffix}`;
     }
-    els.relayStatus.textContent = busy ? "Manager 正在思考" : "Manager 待命";
-    els.relayStatus.classList.toggle("is-active", busy);
+    if (els.relayStatus.textContent !== nextText) {
+      els.relayStatus.textContent = nextText;
+    }
+    els.relayStatus.classList.toggle("is-active", working.length > 0 || busy);
   }
 
   function initAgentTeam() {
@@ -479,12 +481,27 @@
   function setMobileView(view, { focus = false } = {}) {
     const allowed = ["chat", "team", "activity"];
     const next = allowed.includes(view) ? view : "chat";
+    const prev = els.app.dataset.mobileView || "chat";
+    if (prev === "chat" && next !== "chat") {
+      savedChatScroll = {
+        top: els.chatLog.scrollTop,
+        nearBottom: isChatNearBottom(),
+      };
+    }
     els.app.dataset.mobileView = next;
     document.querySelectorAll(".view-tab").forEach((btn) => {
       const active = btn.dataset.view === next;
       btn.classList.toggle("is-active", active);
       btn.setAttribute("aria-pressed", String(active));
     });
+    if (next === "chat" && prev !== "chat" && savedChatScroll) {
+      const saved = savedChatScroll;
+      savedChatScroll = null;
+      window.requestAnimationFrame(() => {
+        if (saved.nearBottom) scrollChatToBottom();
+        else els.chatLog.scrollTop = saved.top;
+      });
+    }
     if (focus && next === "chat" && els.messageInput) {
       window.requestAnimationFrame(() => els.messageInput.focus({ preventScroll: true }));
     }
@@ -494,18 +511,36 @@
     return window.matchMedia("(min-width: 768px) and (max-width: 1279px)").matches;
   }
 
+  function setDrawerBackgroundInert(inert) {
+    document.querySelectorAll(".topbar, #agent-team, .chat-panel").forEach((el) => {
+      el.inert = inert;
+    });
+  }
+
   function setActivityDrawerOpen(open) {
     if (!els.activityPanel) return;
+    const wasOpen = els.activityPanel.classList.contains("is-open");
     const next = Boolean(open && isTabletLayout());
     els.activityPanel.classList.toggle("is-open", next);
     if (els.drawerBackdrop) els.drawerBackdrop.hidden = !next;
     if (els.activityToggle) els.activityToggle.setAttribute("aria-expanded", String(next));
     if (next) {
-      if (els.activityClose) els.activityClose.focus({ preventScroll: true });
+      els.activityPanel.setAttribute("role", "dialog");
+      els.activityPanel.setAttribute("aria-modal", "true");
+    } else {
+      els.activityPanel.removeAttribute("role");
+      els.activityPanel.removeAttribute("aria-modal");
+    }
+    setDrawerBackgroundInert(next);
+    if (next && !wasOpen) {
+      if (els.activityClose) {
+        window.requestAnimationFrame(() => els.activityClose.focus({ preventScroll: true }));
+      }
     } else if (
-      document.activeElement &&
-      els.activityPanel.contains(document.activeElement) &&
-      els.activityToggle
+      !next &&
+      wasOpen &&
+      els.activityToggle &&
+      els.activityToggle.offsetParent !== null
     ) {
       els.activityToggle.focus({ preventScroll: true });
     }
@@ -1260,6 +1295,7 @@
       permEl,
       callEl,
       timeEl,
+      argsLabel,
       argsEl,
       pendingEl,
       resultEl,
@@ -1321,6 +1357,7 @@
     if (!entry || !entry.detailsEl) return;
     const hasArgs = !entry.argsEl.hidden && entry.argsEl.textContent.length > 0;
     const hasOutput = !entry.outputWrap.hidden;
+    if (entry.argsLabel) entry.argsLabel.hidden = !hasArgs;
     entry.detailsEl.hidden = !(hasArgs || hasOutput);
   }
 
@@ -1597,6 +1634,15 @@
       setMobileView(btn.dataset.view || "chat", { focus: true });
     });
   });
+
+  const skipLink = document.querySelector(".skip-link");
+  if (skipLink) {
+    skipLink.addEventListener("click", (event) => {
+      event.preventDefault();
+      if (els.app.dataset.mobileView !== "chat") setMobileView("chat");
+      window.requestAnimationFrame(() => els.chatLog.focus({ preventScroll: true }));
+    });
+  }
 
   if (els.activityToggle) {
     els.activityToggle.addEventListener("click", () => {

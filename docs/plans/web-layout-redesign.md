@@ -2,8 +2,8 @@
 
 > 分支：`feat/web-layout-redesign`
 > 基线：`main @ 6ffe272`
-> 状态：开发中
-> 结果：待补充 `docs/reports/web-layout-redesign.md`
+> 状态：验收通过 / 待合并（PR [#6](https://github.com/PYmili/LittleQ/pull/6)）
+> 结果：[验收报告](../reports/web-layout-redesign.md)
 
 ## 1. 目标
 
@@ -51,11 +51,11 @@
 
 ## 5. 验收标准
 
-- [ ] 排版重设计落地，对话为视觉主角，桌面/平板/手机均有明确布局
-- [ ] 全部既有功能（连接设置、状态/情绪、Agent 状态、对话流式/取消/错误、活动时间线、确认弹窗、焦点与 aria）保持可用
-- [ ] `node --check src/littleq/web/app.js`、`pytest -q`、lint 通过（既有 WARN 说明）
-- [ ] chrome-devtools 实测多视口无横向溢出、console 0 错误，截图入库
-- [ ] 独立审查无遗留 blocker/major，验收报告完成
+- [x] 排版重设计落地，对话为视觉主角，桌面/平板/手机均有明确布局
+- [x] 全部既有功能（连接设置、状态/情绪、Agent 状态、对话流式/取消/错误、活动时间线、确认弹窗、焦点与 aria）保持可用
+- [x] `node --check src/littleq/web/app.js`、`pytest -q`、lint 通过（既有 WARN 说明）
+- [x] chrome-devtools 实测多视口无横向溢出、console 0 错误，截图入库
+- [x] 独立审查无遗留 blocker/major，验收报告完成
 
 ## 6. 风险与回滚
 

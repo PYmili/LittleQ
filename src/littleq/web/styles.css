@@ -1324,7 +1324,8 @@ code {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 0;
+  min-height: 44px;
+  padding: 6px 0;
   list-style: none;
   font-size: 13px;
   color: var(--muted);
@@ -1427,20 +1428,27 @@ code {
     visibility: hidden;
     transition:
       transform 0.22s var(--ease),
-      visibility 0.22s;
+      visibility 0s linear 0.22s;
   }
 
   .activity-panel.is-open {
     transform: none;
     visibility: visible;
+    transition:
+      transform 0.22s var(--ease),
+      visibility 0s;
   }
 
   .activity-toggle {
     display: inline-flex;
+    min-height: 44px;
+    padding: 0 12px;
   }
 
   .activity-close {
     display: inline-flex;
+    width: 44px;
+    height: 44px;
   }
 
   .drawer-backdrop {
@@ -1500,10 +1508,20 @@ code {
     padding: 0 10px;
   }
 
+  .topbar .btn-icon-compact {
+    width: 44px;
+    min-width: 44px;
+    padding: 0;
+  }
+
   .topbar .icon-btn,
   .conn-settings .icon-btn {
     width: 44px;
     height: 44px;
+  }
+
+  .dialog-actions .btn {
+    min-height: 44px;
   }
 
   .conn-settings {
