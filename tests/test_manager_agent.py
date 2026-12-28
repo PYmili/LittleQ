@@ -213,6 +213,8 @@ def test_factory_always_creates_manager_agent(settings):
     agent = create_agent(manager_settings)
     assert isinstance(agent, ManagerAgent)
     assert agent._max_requests == 77
+    assert agent._memory_store is not None
+    assert agent._memory_store.db_path == manager_settings.memory_db_path
 
     with pytest.raises(ValueError, match="LITTLEQ_AI_API_KEY"):
         create_agent(Settings(_env_file=None, data_dir=settings.data_dir))

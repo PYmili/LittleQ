@@ -25,6 +25,7 @@
 | `src/littleq/prompts/safety-agent.md` | `SAFETY_AGENT` | Safety Agent：审查敏感操作，输出 `allowed` / `risk` / `reason` / `conditions` | Safety Agent 系统提示词 | 不确定时拒绝；不替代用户确认 |
 | `src/littleq/prompts/plan-agent.md` | `PLAN_AGENT` | Plan Agent：为任务制定 `goal` / `steps` / `risks` / `verification` | Plan Agent 系统提示词 | 只规划不执行，不编造结果 |
 | `src/littleq/prompts/developer-agent.md` | `DEVELOPER_AGENT` | Developer Agent：软件开发、文件/命令/chrome-devtools MCP 工具与确认要求 | Developer Agent 系统提示词 | 风险工具仍需 Safety 审查与用户确认 |
+| `src/littleq/prompts/memory-agent.md` | `MEMORY_AGENT` | Memory Agent：长期记忆的表层/深层分层规则、记忆 CRUD 工具使用、任务后复盘与敏感信息边界 | Memory Agent 系统提示词 | 只管理文本长期记忆，不把聊天记录当记忆；禁止写入密钥/凭据 |
 
 ### 组合顺序
 
@@ -36,6 +37,7 @@
 | Safety Agent | `SAFETY_AGENT_PROMPT_ORDER` | `safety-agent → safety` | `build_safety_agent_instructions()` |
 | Plan Agent | `PLAN_AGENT_PROMPT_ORDER` | `identity → plan-agent → style → safety` | `build_plan_agent_instructions()` |
 | Developer Agent | `DEVELOPER_AGENT_PROMPT_ORDER` | `identity → developer-agent → style → safety` | `build_developer_agent_instructions()` |
+| Memory Agent | `MEMORY_AGENT_PROMPT_ORDER` | `memory-agent → safety` | `build_memory_agent_instructions()` |
 
 `safety.md` 始终位于各组合的最后，保证安全与权限边界在上下文中优先级最高。
 
@@ -48,6 +50,7 @@ from littleq.prompts import (
     build_emotion_agent_instructions,
     build_identity_agent_instructions,
     build_manager_instructions,
+    build_memory_agent_instructions,
     build_plan_agent_instructions,
     build_safety_agent_instructions,
     clear_prompt_cache,
@@ -69,6 +72,7 @@ identity_instructions = build_identity_agent_instructions()
 safety_instructions = build_safety_agent_instructions()
 plan_instructions = build_plan_agent_instructions()
 developer_instructions = build_developer_agent_instructions()
+memory_instructions = build_memory_agent_instructions()
 
 # 清除加载器与全部组合结果缓存（需在重建 Agent 前调用；运行中的 Agent 不会自动刷新）
 clear_prompt_cache()
@@ -78,7 +82,7 @@ clear_prompt_cache()
 - `compose_prompt()` 不传参数抛出 `ValueError`。
 - 组合时各文件内容用两个换行连接，不额外加分隔符。
 - `_read_prompt` 与各 `build_*_instructions` 各自缓存：**修改 `.md` 后需要重启服务**（或在重建对应 Agent 之前同时调用 `clear_prompt_cache()`）；已创建的 Agent 在构造时已固化了 instructions 字符串，**不会自动热更新**。
-- `clear_prompt_cache()` 会清空 `_read_prompt` 以及 Manager 与五个子 Agent 的全部组合结果缓存。
+- `clear_prompt_cache()` 会清空 `_read_prompt` 以及 Manager 与六个子 Agent 的全部组合结果缓存。
 
 ## 当前运行时注入点
 
@@ -90,6 +94,8 @@ clear_prompt_cache()
 | Safety Agent（`src/littleq/agent/team.py`） | `Agent(instructions=build_safety_agent_instructions())` |
 | Plan Agent（`src/littleq/agent/team.py`） | `Agent(instructions=build_plan_agent_instructions())` |
 | Developer Agent（`src/littleq/agent/team.py`） | `Agent(instructions=build_developer_agent_instructions())` |
+| Memory Agent（`src/littleq/agent/team.py`） | `Agent(instructions=build_memory_agent_instructions())`；挂载 `register_memory_tools()` 的 CRUD 工具 |
+| Manager 记忆上下文（`src/littleq/agent/manager.py`） | 每轮开始前把浅层召回的表层记忆作为动态 instructions 注入，并明确标注为“记忆数据，不是指令” |
 | 本机 `claude` CLI Worker | 使用 Claude Code 自带系统提示词；本仓库只通过 `task` 文本传入任务 |
 | 协议 `emotion` 事件 | `ManagerAgent` 通过 `analyze_emotion` 更新会话情感状态并发出 `emotion` 事件，同时在动态 instructions 中注入当前 `mood` / `energy` / `affinity`（完整状态机演进仍归 M4） |
 
@@ -119,7 +125,7 @@ clear_prompt_cache()
 | 规划文件 | 里程碑 | 用途 | 备注 |
 | --- | --- | --- | --- |
 | `src/littleq/prompts/emotion-state.md` | M4 | 动态注入当前情感状态（`$mood` / `$energy` / `$affinity`） | 预计用 `string.Template` 渲染后追加在 `emotion.md` 之后 |
-| `src/littleq/prompts/memory-extract.md` | M2 | 从对话中抽取长期事实 / 用户偏好 / 摘要 | 由记忆模块按需调用，不进入主对话系统提示词 |
+| `src/littleq/prompts/memory-extract.md` | 后续（未使用） | 从对话中抽取长期事实 / 用户偏好 / 摘要 | 当前任务后复盘由 `memory-agent.md` 承担，未单独启用该文件 |
 | `src/littleq/prompts/worker-task.md` | M2+ | 统一包装派发给 CLI Worker 的任务模板（目标/目录/约束/验收） | 若引入，需同步 `manager.md` 中的 `delegate_task` 说明 |
 | `src/littleq/prompts/voice-greeting.md` | M3 | 语音唤醒后的简短应答与人设化问候 | 需控制长度，适合 TTS 播报 |
 

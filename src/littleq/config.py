@@ -83,3 +83,7 @@ class Settings(BaseSettings):
     @property
     def token(self) -> str:
         return self.auth_token
+
+    @property
+    def memory_db_path(self) -> Path:
+        return self.data_dir / "memory.db"

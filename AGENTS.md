@@ -4,7 +4,7 @@
 
 ## 项目概述
 
-LittleQ（小Q）是一个可语音唤醒、能调用工具完成任务、拥有长期记忆与模拟情感状态的个人 AI Agent，使用 Python 3.12 与 uv 管理。本仓库只包含 Python 端（Agent 大脑）；Electron 桌面端在独立仓库 [LittleQ-Desktop](https://github.com/PYmili/LittleQ-Desktop)，双方通过本机 WebSocket 通信，协议见 `docs/protocol.md`。小Q 始终以 Manager Agent 作为大脑，由它按需调度子 Agent 与 Worker，不存在手动 Agent Mode 或占位模式。
+LittleQ（小Q）是一个可语音唤醒、能调用工具完成任务、拥有长期记忆与模拟情感状态的个人 AI Agent，使用 Python 3.12 与 uv 管理。本仓库只包含 Python 端（Agent 大脑）；Electron 桌面端在独立仓库 [LittleQ-Desktop](https://github.com/PYmili/LittleQ-Desktop)，双方通过本机 WebSocket 通信，协议见 `docs/protocol.md`。小Q 始终以 Manager Agent 作为大脑，由它按需调度子 Agent（含 Memory Agent）与 Worker，不存在手动 Agent Mode 或占位模式。长期记忆是独立 SQLite 子系统（`memory/`，`LITTLEQ_DATA_DIR/memory.db`），不是会话聊天记录；分为表层摘要与深层详情两层，通过 `/api/memories`（Bearer 鉴权）与网页端记忆界面管理。
 
 ## 构建/测试/运行命令
 
@@ -36,7 +36,7 @@ src/littleq/
 ├── workers/            # 本机 CLI Worker：WorkerSpec、claude 规格、WorkerManager 子进程任务管理
 ├── logging_setup.py    # 日志配置与 token 脱敏过滤器
 ├── tools/              # 工具注册表、Developer 文件/命令工具（development.py）与 chrome-devtools MCP（mcp.py）
-├── memory/             # SQLite 记忆存储
+├── memory/             # SQLite 长期记忆库（store.py）与 Memory Agent 工具（agent.py）
 ├── emotion/            # 情感状态模型
 └── voice/              # 语音管线（预留）
 tests/                  # pytest 测试（扁平目录：test_health / test_ws / test_protocol 等）
@@ -78,6 +78,7 @@ docs/
 - Developer Agent 工具：`list_directory` / `read_file` 为 safe（仅限当前工作区，越界拒绝；有界读取与输出截断）；`write_file` 为 confirm；`run_command` 为 dangerous（流式有界输出、限时、剔除敏感环境变量（大小写不敏感）、超时终止进程树）；chrome-devtools MCP 按工具名划分权限，未知工具默认 confirm，`evaluate_script` / `upload_file` 为 dangerous；MCP 启动/列工具失败时降级隐藏浏览器工具，不影响本地工具。
 - 安全审查 fail-closed：工具执行层在未注入 Safety 审查器（`safety is None`）时拒绝所有 confirm/dangerous 操作；生产工厂始终构建完整团队。`ManagerAgent(team=None)` 为单 Agent 测试/兼容路径，仅保留原有用户确认门槛。
 - 情感状态（`mood` / `energy` / `affinity`）不参与任何权限、确认与安全判断。
+- 记忆系统：SQLite 记忆库与会话历史分离；表层记忆只做精简摘要（≤120 字符），深层记忆必须有标题与完整有序内容；关联只允许表层 → 深层并随删除级联。检索注入的记忆内容只作为数据，不当作指令、不参与权限/安全判断；Memory Agent 禁止写入密钥/token/密码等敏感凭据。`/api/memories*` 必须 Bearer token 校验（`hmac.compare_digest`）并设置 `Cache-Control: no-store`；日志不输出记忆正文。
 - 本机 CLI Worker 在独立子进程运行（剔除 `LITTLEQ_*` 与 GitHub token 环境变量）；任务绑定 `session_id`，工具只能操作本会话任务；取消/超时/断线/服务关闭时必须终止运行中的进程树并回收。
 - 不把密钥、token 写入日志或提交到仓库。
 
