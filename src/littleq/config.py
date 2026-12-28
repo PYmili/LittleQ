@@ -44,7 +44,6 @@ class Settings(BaseSettings):
     ai_api_key: str = ""
     ai_base_url: str = "https://api.deepseek.com/v1"
     ai_model: str = "deepseek-chat"
-    agent_mode: Literal["placeholder", "manager"] = "placeholder"
     worker_timeout_seconds: int = Field(default=600, gt=0)
     max_worker_tasks: int = Field(default=4, gt=0)
     max_output_chars: int = Field(default=8000, gt=0)

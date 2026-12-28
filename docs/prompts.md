@@ -90,9 +90,8 @@ clear_prompt_cache()
 | Safety Agent（`src/littleq/agent/team.py`） | `Agent(instructions=build_safety_agent_instructions())` |
 | Plan Agent（`src/littleq/agent/team.py`） | `Agent(instructions=build_plan_agent_instructions())` |
 | Developer Agent（`src/littleq/agent/team.py`） | `Agent(instructions=build_developer_agent_instructions())` |
-| `PlaceholderAgent` | 不使用提示词（仅占位回复） |
 | 本机 `claude` CLI Worker | 使用 Claude Code 自带系统提示词；本仓库只通过 `task` 文本传入任务 |
-| 协议 `emotion` 事件 | `PlaceholderAgent` 发送占位情感值；`ManagerAgent` 通过 `analyze_emotion` 更新会话情感状态并发出 `emotion` 事件，同时在动态 instructions 中注入当前 `mood` / `energy` / `affinity`（完整状态机演进仍归 M4） |
+| 协议 `emotion` 事件 | `ManagerAgent` 通过 `analyze_emotion` 更新会话情感状态并发出 `emotion` 事件，同时在动态 instructions 中注入当前 `mood` / `energy` / `affinity`（完整状态机演进仍归 M4） |
 
 ### 工具 docstring 与提示词的分工
 

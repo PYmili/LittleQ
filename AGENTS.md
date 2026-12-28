@@ -4,7 +4,7 @@
 
 ## 项目概述
 
-LittleQ（小Q）是一个可语音唤醒、能调用工具完成任务、拥有长期记忆与模拟情感状态的个人 AI Agent，使用 Python 3.12 与 uv 管理。本仓库只包含 Python 端（Agent 大脑）；Electron 桌面端在独立仓库 [LittleQ-Desktop](https://github.com/PYmili/LittleQ-Desktop)，双方通过本机 WebSocket 通信，协议见 `docs/protocol.md`。
+LittleQ（小Q）是一个可语音唤醒、能调用工具完成任务、拥有长期记忆与模拟情感状态的个人 AI Agent，使用 Python 3.12 与 uv 管理。本仓库只包含 Python 端（Agent 大脑）；Electron 桌面端在独立仓库 [LittleQ-Desktop](https://github.com/PYmili/LittleQ-Desktop)，双方通过本机 WebSocket 通信，协议见 `docs/protocol.md`。小Q 始终以 Manager Agent 作为大脑，由它按需调度子 Agent 与 Worker，不存在手动 Agent Mode 或占位模式。
 
 ## 构建/测试/运行命令
 
@@ -30,7 +30,7 @@ src/littleq/
 ├── config.py           # Settings（LITTLEQ_ 前缀环境变量 / .env）
 ├── protocol.py         # 协议消息模型（Pydantic v2）与枚举
 ├── server/             # FastAPI 应用与 WebSocket 连接处理
-├── agent/              # AgentService、PlaceholderAgent、ManagerAgent 编排、多 Agent 团队（team.py）、工厂
+├── agent/              # AgentService、ManagerAgent 编排、多 Agent 团队（team.py）、工厂
 ├── prompts/            # 人设与各 Agent 系统提示词 .md（identity/emotion/manager/style/safety + *-agent.md）与加载器
 ├── web/                # 轻量网页端（原生 HTML/CSS/JS，由 FastAPI 挂载在 /ui）
 ├── workers/            # 本机 CLI Worker：WorkerSpec、claude 规格、WorkerManager 子进程任务管理
@@ -95,7 +95,7 @@ docs/
 - 使用 pytest + FastAPI `TestClient`（含 WebSocket 测试）。
 - 测试方法命名：`test_should_<expected>_when_<condition>`（英文可读）。
 - 覆盖协议解析、事件序列与权限相关的关键路径。
-- 占位实现（如 `PlaceholderAgent`）必须明确标注，测试不依赖真实 LLM 调用。
+- 测试替身（如 `tests/conftest.py` 的 `StubAgent`）必须明确标注，只用于协议/连接测试，测试不依赖真实 LLM 调用。
 
 ## 注意事项
 
