@@ -70,6 +70,8 @@
   6. [minor] 视图切换语义与 skip-link → 视图按钮补 `aria-controls`，`chat-panel` 补 id；skip-link 先切回对话视图并聚焦 `#chat-log`（实测生效）。
   7. [minor] 计划/验收报告收尾 → 本报告入库并更新计划状态与勾选项。
 - 复核说明：全部修复均在 `src/littleq/web/**`；全量 211 passed、`node --check` 通过、chrome-devtools MCP 定向复测 `FOCUS RECHECK PASS`；设计检查 0 FAIL（1 WARN 同上）。
+- 最终复核结论：**可合并**（无剩余 blocker / major，未发现修复引入的新问题）。
+- 非阻断 caveat（保留记录，不阻止合并）：平板（768–1279）在粗指针触控设备上的通用按钮仍为 36px（本次按手机 <768 保证 44px）；抽屉打开时 `inert` 覆盖 `.topbar / #agent-team / .chat-panel`，未覆盖 skip-link 与断线时弹出的连接设置组合路径；活动详情 summary 的 44px 触控高度在桌面也生效，略微降低轨迹纵向密度；浏览器验收使用演示 Agent 事件流，未做真实 LLM/读屏器人工走查。
 
 ## 未验证 / 限制
 
