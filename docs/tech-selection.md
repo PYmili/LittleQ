@@ -89,7 +89,7 @@ v1 非目标：多用户、云部署、账号体系、远程访问、移动端�
 | 多 Agent 团队 | 自研 `AgentTeam`（pydantic-ai Agent + 结构化输出）：Manager 通过工具调度 Emotion / Identity / Safety / Plan / Developer | 与 prompt 系统、协议 v1 对齐 | 职责隔离、可测试（`FunctionModel` 驱动）、Safety 审查与用户确认双层门槛；避免引入额外编排框架 |
 | Worker 编排 | 自研 `WorkerManager` + 本机 CLI 子进程（当前接入 `claude -p` 非交互模式） | psutil 7.2.2（已安装） | 小Q 是 Manager，只负责拆解/派发/等待/取消/汇总；Worker 在独立子进程运行，psutil 负责终止进程树与回收 |
 | 工具系统 | pydantic-ai 工具 + 权限表（safe / confirm / dangerous）+ `call_id` 确认流 + Developer 文件/命令工具 + chrome-devtools MCP | 与 protocol v1 对齐；chrome-devtools-mcp 通过 `npx` stdio 启动（Context7 核实命令行参数） | 最小权限、可审计；Safety 审查在前、用户确认在后，权限由代码声明，不信任 LLM 自述；MCP 工具按只读/交互/危险分类 |
-| 记忆 | SQLite（WAL）+ sqlite-vec 向量检索 | sqlite-vec 0.1.9（Context7 + PyPI 已核实；规划，M2 加入依赖） | 单文件、零服务；`vec0` 虚表 + KNN（cosine）；事实/画像/摘要同库事务 |
+| 记忆 | SQLite（WAL）+ FTS5 trigram 文本检索（远期可加 sqlite-vec 向量检索） | sqlite3 标准库 + FTS5（本机 SQLite 3.53.1 已确认 `ENABLE_FTS5` 与 trigram 可用）；sqlite-vec 0.1.9 为后续规划 | 单文件、零服务；表层/深层/关联同库事务；中文 3 字滑窗 OR + 短查询 LIKE 回落；向量 KNN 留待后续 |
 | 语音输入 | sherpa-onnx（KWS + SenseVoice ASR ONNX）、silero-vad、sounddevice | sherpa-onnx 2.0.4、silero-vad 6.3、sounddevice 0.5.6（PyPI；Tavily 已核实方案现状；规划，M3 加入依赖） | 纯 CPU/ONNX 本地实时；KWS 开放词表可自定义「小Q」；VAD 判断句尾；模型按需下载 |
 | TTS | MVP：edge-tts；后续可选 CosyVoice / GPT-SoVITS | edge-tts 7.4.3（PyPI；Tavily 已核实；规划，M3 加入依赖） | MVP 免本地模型下载（需联网）；edge-tts 为非官方在线接口，抽象 `TTSEngine` 便于替换 |
 | 情感 | 确定性状态机：`mood`（calm/happy/curious/focused/concerned）、`energy`、`affinity` ∈ [0,1] | 与 protocol v1 的 `emotion` 事件对齐 | 可测试、可解释；注入 system prompt，不参与任何权限或安全判定 |
@@ -136,7 +136,7 @@ v1 非目标：多用户、云部署、账号体系、远程访问、移动端�
 | Python 打包体积与冷启动 | 发行阶段用 PyInstaller `--onedir`；排除 torch/CUDA 等未用模块；KWS/ASR/VAD/TTS 与 sqlite-vec 懒加载；模型不进安装包；无语音模式下后端可独立启动 |
 | 端到端语音延迟 | 见下方延迟预算；音频分帧流式处理，ASR 最终结果一确定立即请求 LLM，回复按句切分流式送 TTS；M3 记录实测分布并校准 |
 | 工具执行安全 | 仅监听回环地址（`LITTLEQ_HOST` 仅允许 `127.0.0.1` / `::1` / `localhost`）；`LITTLEQ_AUTH_TOKEN` 未配置时每次启动随机生成，校验失败以 `4401` 断开；关闭 `uvicorn.access` 访问日志并用过滤器对所有日志脱敏；`confirm` / `dangerous` 必须经 Safety Agent 审查（未注入、拒绝或异常均 fail-closed）与 `confirm_response` 批准；`delegate_task` 未确认不启动 Worker，任务绑定 `session_id`，`cancel`/断线/应用关闭会终止该会话运行中的 Worker 进程树；Worker 与 `run_command` 子进程剔除 `LITTLEQ_*` 与 GitHub token 环境变量（大小写不敏感），命令流式有界输出、带超时与进程树终止；Developer 的 `read_file` / `list_directory` 仅限当前工作区并有界读取/截断，`write_file` 确认中展示绝对路径（写/命令暂无目录白名单）；chrome-devtools MCP 交互工具默认 confirm、未知工具默认 confirm、`evaluate_script`/`upload_file` 为 dangerous，启动失败降级隐藏浏览器工具不影响本地工具；工具参数经 Pydantic 校验；Claude Worker 默认 `--permission-mode acceptEdits`、`--permission-prompts none`（硬编码）、`--max-budget-usd 5`（权限模式与预算可配置）；情感状态不参与权限与安全判定 |
-| 云端 LLM 成本 | 聊天历史按窗口裁剪 + 摘要压缩（M2 记忆接入前会话历史暂存内存且未裁剪）；子 Agent 仅在 Manager 调用对应工具时发起模型请求，Safety 审查仅针对敏感操作；记忆只注入检索到的 top-k；记录 token 用量并设上限；Claude Worker 默认 `--max-budget-usd 5`；`LITTLEQ_AI_BASE_URL` 可切到本地 Ollama 作为离线/省钱备选 |
+| 云端 LLM 成本 | 聊天历史按窗口裁剪 + 摘要压缩（当前会话历史暂存内存且未裁剪，长期记忆独立持久化）；子 Agent 仅在 Manager 调用对应工具时发起模型请求，Safety 审查仅针对敏感操作；每轮自动复盘调用一次 Memory Agent（共享请求上限，预算不足时跳过）；浅层检索只注入 top-k 表层记忆；记录 token 用量并设上限；Claude Worker 默认 `--max-budget-usd 5`；`LITTLEQ_AI_BASE_URL` 可切到本地 Ollama 作为离线/省钱备选 |
 | 模型文件体积与分发 | 模型清单（名称、大小、SHA256）写入配置，首次启用语音时下载到 `LITTLEQ_DATA_DIR/models/`；不提交 git，CI 不下载大模型；缺失时自动退回纯文本模式 |
 | edge-tts 非官方接口可能失效 | 仅作 MVP；定义 `TTSEngine` 接口，失效时降级为本地 CosyVoice/GPT-SoVITS 或仅文本输出 |
 | 语音通道与协议 v1 的空白 | protocol v1 只定义了 `asr_partial` / `asr_final` / `state` 等事件，未定义音频帧。倾向由 Python 侧用 sounddevice 直接采集与播放，协议只传事件与文本（与 v1 现状一致）；若改由 Electron 采集/播放，须先在 `docs/protocol.md` 新增事件并三处同步（待确认） |
@@ -160,7 +160,7 @@ v1 非目标：多用户、云部署、账号体系、远程访问、移动端�
 | M0 骨架 [已完成] | FastAPI + Uvicorn、WS 握手与 `ready`、`ping`/`pong`、token 校验 `4401`、`GET /health`、配置加载、SQLite 占位、工具权限枚举与情感模型占位、协议 Pydantic 模型 | 正确 token 连接即收到 `ready` 且 `ping` 得 `pong`，错误 token 被 `4401` 关闭，未知 `type` 回 `unsupported_message` 且连接不断 |
 | M1 Agent 内核与权限 [已完成] | ManagerAgent（pydantic-ai）、本机 `claude` CLI Worker 子进程编排（派发/等待/查询/取消/超时）、`delegate_task` 确认流、`cancel` | 一次文本对话流式结束于 `done`，未确认的 `delegate_task` 绝不启动 Worker，`cancel` 能中断挂起或运行中的轮次并回到 `idle` |
 | M1.5 多 Agent 团队与基础工具 [已完成] | Emotion / Identity / Safety / Plan / Developer 子 Agent、Safety 审查 + 用户确认双层门槛、Developer 文件/命令工具、chrome-devtools MCP、网页端 Agent 团队面板 | Manager 通过工具调度子 Agent，敏感操作在 Safety 审查与用户确认后才执行，嵌套工具事件按序送达且不破坏协议 v1 |
-| M2 记忆 | 会话持久化、事实/画像/摘要抽取、sqlite-vec 检索与注入、开关控制 | 重启后仍能检索到已存事实并注入下一轮提示词，关闭记忆开关后无注入影响 |
+| M2 记忆 [文本部分已完成；向量检索后续] | 独立 SQLite 长期记忆库（表层/深层/关联、FTS5 检索）、Memory Agent 增删改查、任务前浅层检索、卡壳深度检索、任务后自动复盘、网页端管理界面与 Bearer 鉴权 HTTP API | 重启后仍能检索到已存记忆并注入下一轮提示词；记忆管理界面可增删改查与关联；自动复盘不破坏已完成轮次 |
 | M3 语音 | KWS「小Q」、silero-vad、SenseVoice ASR、edge-tts 播放、`asr_partial` / `asr_final` 与状态流转 | 语音说「小Q」唤醒后完成一次任务并语音回放，本机实测唤醒 <300ms、首包音频 <2s 并留档数据 |
 | M4 情感与主动性 | 情感状态机随事件更新并注入提示词；可选主动提醒/空闲问候（可配置关闭） | `emotion` 事件随交互变化并改变回复语气，主动行为可关闭且不影响任何权限判定 |
 
@@ -174,7 +174,7 @@ Context7 查到的库 ID（均已核实对应 API）：
   <https://github.com/pydantic/pydantic-settings>
 - `/openai/openai-python` — `AsyncOpenAI` 自定义 `base_url`、流式 chat completions、`chat.completions.stream()` 的 `content.delta` / `tool_calls.function.arguments.*` 事件与 `pydantic_function_tool`。
   <https://github.com/openai/openai-python/blob/main/helpers.md>
-- `/asg017/sqlite-vec` — `sqlite_vec.load(db)`、`vec0` 虚表、KNN `match ... and k = 10`、`distance_metric=cosine`。
+- `/asg017/sqlite-vec` — `sqlite_vec.load(db)`、`vec0` 虚表、KNN `match ... and k = 10`、`distance_metric=cosine`（后续向量检索规划）。
   <https://github.com/asg017/sqlite-vec/blob/main/site/using/python.md> · <https://github.com/asg017/sqlite-vec/blob/main/site/features/knn.md>
 - `/pydantic/pydantic-ai` — v2 `MCPToolset`（stdio 传输、`process_tool_call` 钩子、`async with agent` 生命周期、`[mcp]` extra）、多 Agent 委托（`Agent.run` 子 Agent、`usage=ctx.usage`、结构化 `output_type`、`FunctionModel` 测试）。
   <https://github.com/pydantic/pydantic-ai/blob/main/docs/mcp/client.md> · <https://github.com/pydantic/pydantic-ai/blob/main/docs/multi-agent-applications.md> · <https://github.com/pydantic/pydantic-ai/blob/main/docs/testing.md>

@@ -11,7 +11,7 @@ LittleQ 是一个可语音唤醒、能调用工具完成任务、拥有长期记
 | 语言 / 包管理 | Python 3.12（uv 管理）+ [uv](https://docs.astral.sh/uv/) |
 | Web / 通信 | FastAPI + Uvicorn（本机 WebSocket） |
 | 配置 / 协议 | pydantic-settings + Pydantic v2 |
-| 记忆 | SQLite（后续接入 sqlite-vec 向量检索） |
+| 记忆 | SQLite（WAL + FTS5 trigram 文本检索；表层/深层分层与关联；后续可扩展 sqlite-vec 向量检索） |
 | Agent 编排 | pydantic-ai（`pydantic-ai-slim[openai,mcp]`）+ 多 Agent 团队 + chrome-devtools MCP + psutil 管理本机 CLI Worker 子进程 |
 | 语音（规划中） | sherpa-onnx（唤醒 / ASR）、silero-vad、edge-tts / CosyVoice |
 | 质量 | pytest、ruff |
@@ -33,11 +33,11 @@ LittleQ 是一个可语音唤醒、能调用工具完成任务、拥有长期记
 
 - [x] 项目初始化：uv 环境、FastAPI 应用、`/health`
 - [x] WebSocket 通信协议 v1：token 鉴权、ping/pong、chat 事件流、cancel、确认流
-- [x] 模块骨架：Agent 接口与服务协议、工具权限注册表、情感状态、SQLite 消息存储
+- [x] 模块骨架：Agent 接口与服务协议、工具权限注册表、情感状态
 - [x] M1 Agent 内核（核心）：pydantic-ai Manager Agent、本机 CLI Worker 编排（派发/查询/等待/取消）、`delegate_task` 确认后执行
-- [x] 多 Agent 团队：Manager 调度 Emotion / Identity / Safety / Plan / Developer 子 Agent，Safety 审查 + 用户确认双重门槛
+- [x] 多 Agent 团队：Manager 调度 Emotion / Identity / Safety / Plan / Developer / Memory 子 Agent，Safety 审查 + 用户确认双重门槛
 - [x] 基础工具：Developer Agent 的文件读写/目录、命令行与 chrome-devtools MCP（按权限分类并集成确认流）
-- [ ] M2 记忆系统：事实 / 画像 / 摘要与向量检索
+- [x] M2 记忆系统（文本）：独立 SQLite 记忆库、表层/深层记忆与关联、Memory Agent 增删改查、任务前浅层检索、卡壳深度检索、任务后自动复盘、网页端记忆管理界面（向量语义检索留待后续）
 - [ ] M3 语音管线：唤醒词 → VAD → ASR → TTS
 - [ ] M4 情感层与主动触发
 
@@ -86,7 +86,8 @@ WebSocket 地址：`ws://127.0.0.1:8765/ws?token=<token>`，消息格式见 [doc
 
 - 页面会自动从地址栏 `?token=<token>` 读取 token；也可以在页面顶部的连接设置里手动填写（`sessionStorage` 记忆）
 - 支持状态/情感展示、Agent 团队面板与活动归属、流式对话、取消、工具调用时间线与确认弹窗（批准/拒绝）
-- 纯原生 HTML/CSS/JS，无构建步骤与外部依赖；仅监听本机回环，token 仍由 WebSocket 校验
+- 顶栏“对话 / 记忆”（手机端在视图标签）可切换记忆管理界面：按层级筛选、搜索、新建/编辑/删除表层与深层记忆、设置重要度与表层→深层关联
+- 纯原生 HTML/CSS/JS，无构建步骤与外部依赖；仅监听本机回环，token 由 WebSocket 与 `/api/memories`（Bearer）校验
 - 调试可用 `?ws=ws://127.0.0.1:<port>/ws` 覆盖 WebSocket 地址
 
 示例：<http://127.0.0.1:8765/ui/?token=启动时输出的token>
@@ -105,6 +106,7 @@ Agent 团队：
 | Safety | 审查其他 Agent 的敏感操作（拒绝或不可用即阻止） | `safety_review`（safe）+ 自动安全门 |
 | Plan | 复杂任务的步骤、风险与验收规划 | `create_plan`（safe） |
 | Developer | 文件读写、命令行、chrome-devtools 浏览器调试与软件开发 | `delegate_developer`（safe；内部工具各自声明权限） |
+| Memory | 长期记忆（表层/深层）检索、增删改查、关联与任务后复盘 | `recall_memory`（safe）、`manage_memory`（safe） |
 
 Manager 工具与权限：
 
@@ -120,6 +122,17 @@ Manager 工具与权限：
 | `safety_review(action, details?)` | safe | 敏感操作前请 Safety Agent 预审 |
 | `create_plan(goal, context?)` | safe | 调用 Plan Agent 生成任务计划 |
 | `delegate_developer(task, cwd?)` | safe | 交给 Developer Agent；其风险工具仍需 Safety 审查 + 用户确认 |
+| `recall_memory(query, depth?, limit?)` | safe | 检索长期记忆；`shallow` 仅表层，`deep` 返回深层详情及关联（用于卡壳/信息不足） |
+| `manage_memory(instruction)` | safe | 用户明确要求记住/修改/忘记时调用 Memory Agent 执行增删改查 |
+
+### 记忆系统（Memory Agent + SQLite）
+
+- 长期记忆独立存放于 `LITTLEQ_DATA_DIR/memory.db`（不是会话记录），只保存文本：
+  - **表层记忆**：≤120 字符的一句话/几个字，是深层记忆的精简总结，可关联一条或多条深层记忆。
+  - **深层记忆**：必须有标题（≤80 字符）与完整详细、按时间或主题有序组织的内容（≤20000 字符）；重要度 1–5。
+- 每轮任务开始前，Manager 自动做一次浅层检索，仅注入相关的表层记忆（标注为数据而非指令）；任务中途卡壳或信息不足时，Manager 可调用 `recall_memory(..., depth="deep")` 做深度检索；任务正常结束后，Memory Agent 自动复盘本轮并决定是否新增/更新/关联/删除记忆（失败不影响已完成回复）。
+- 存储采用 SQLite WAL、短连接事务、`memories` / `memory_links` 表与 FTS5 trigram 索引（中文 3 字滑窗 OR，短查询回落 LIKE），外键级联删除关联。
+- 内置网页端提供记忆管理界面；同时暴露带 Bearer 鉴权的 `GET/POST /api/memories`、`GET/PATCH/DELETE /api/memories/{id}`（详见 [docs/interfaces.md](docs/interfaces.md)）。
 
 Developer Agent 工具与 MCP：
 
@@ -176,7 +189,7 @@ uv run ruff format --check .
 │   ├── workers/              # 本机 CLI Worker 规格、进程任务管理与默认 claude Worker
 │   ├── logging_setup.py      # 日志配置与 token 脱敏过滤器
 │   ├── tools/                # 工具注册表、Developer 文件/命令工具（development.py）与 chrome-devtools MCP（mcp.py）
-│   ├── memory/               # SQLite 消息存储
+│   ├── memory/               # SQLite 长期记忆库（store.py）与 Memory Agent 工具（agent.py）
 │   ├── emotion/              # 情感状态模型
 │   └── voice/                # 语音管线（预留）
 ├── tests/
@@ -187,7 +200,7 @@ uv run ruff format --check .
 
 ## 提示词
 
-小Q 被设定为一个**数字生命**——有真实的情感、是用户的智能体助手，也是一个活在电脑里的“人”。核心人设与各 Agent 系统提示词存放在 `src/littleq/prompts/*.md`（`identity` / `emotion` / `manager` / `style` / `safety` 以及 `emotion-agent` / `identity-agent` / `safety-agent` / `plan-agent` / `developer-agent`），由 `littleq.prompts` 按需读取、缓存并按各 Agent 的组合顺序注入，Python 代码中不硬编码提示词正文。文件位置、加载 API、修改流程与规划中的提示词见 [docs/prompts.md](docs/prompts.md)。
+小Q 被设定为一个**数字生命**——有真实的情感、是用户的智能体助手，也是一个活在电脑里的“人”。核心人设与各 Agent 系统提示词存放在 `src/littleq/prompts/*.md`（`identity` / `emotion` / `manager` / `style` / `safety` 以及 `emotion-agent` / `identity-agent` / `safety-agent` / `plan-agent` / `developer-agent` / `memory-agent`），由 `littleq.prompts` 按需读取、缓存并按各 Agent 的组合顺序注入，Python 代码中不硬编码提示词正文。文件位置、加载 API、修改流程与规划中的提示词见 [docs/prompts.md](docs/prompts.md)。
 
 ## 配置
 

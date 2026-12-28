@@ -43,6 +43,7 @@
 | [remove-agent-mode](plans/remove-agent-mode.md) / [报告](reports/remove-agent-mode.md) | 已合并（PR #5） | 移除 Agent Mode / 占位模式；Manager 始终作为大脑 |
 | [web-layout-redesign](plans/web-layout-redesign.md) / [报告](reports/web-layout-redesign.md) | 已合并（PR #6） | 网页端三栏工作台、平板抽屉、手机视图切换 |
 | [agent-usage-limits](plans/agent-usage-limits.md) / [报告](reports/agent-usage-limits.md) | 已合并（PR #7） | 配置 Agent 模型请求上限（默认 120）与命中兜底：共享预算、保留历史续跑、Safety fail-closed |
+| [memory-system](plans/memory-system.md) / [报告](reports/memory-system.md) | 验收通过，待合并（PR #8） | 独立 SQLite 长期记忆子系统：表层/深层分层、Memory Agent 增删改查、浅/深检索、任务后自动复盘、记忆管理界面 |
 
 ## 文档维护约定
 

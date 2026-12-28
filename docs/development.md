@@ -33,7 +33,7 @@ src/littleq/
 ├── tools/              # 工具注册表、Developer 工具（development.py）、chrome-devtools MCP（mcp.py）
 ├── workers/            # WorkerSpec / claude 规格 / WorkerManager 子进程管理
 ├── emotion/            # EmotionState 状态模型
-├── memory/             # MemoryStore SQLite 骨架（M2 扩展）
+├── memory/             # 长期记忆 SQLite 存储（store.py）与 Memory Agent 工具（agent.py）
 ├── web/                # 内置网页端（原生 HTML/CSS/JS）
 ├── logging_setup.py    # 日志配置与 token 脱敏
 └── voice/              # 语音模块占位（M3）
@@ -57,7 +57,8 @@ docs/                   # 文档中心、系统设计、接口、协议、提示
 ## 4. 网页端开发与调试
 
 - 位置：`src/littleq/web/index.html`、`styles.css`、`app.js`；由 FastAPI `/ui/` 静态托管，无构建步骤、无外部依赖。
-- 设计规范（PR #6）：`docs/plans/web-layout-redesign.md` / `docs/reports/web-layout-redesign.md`；CSS tokens 在 `styles.css` 顶部 `:root`；布局断点：桌面 ≥1280px 三栏、平板 768–1279px 两栏 + 轨迹抽屉、手机 <768px 单列 + 对话/团队/轨迹视图切换。
+- 设计规范（PR #6）：`docs/plans/web-layout-redesign.md` / `docs/reports/web-layout-redesign.md`；CSS tokens 在 `styles.css` 顶部 `:root`；布局断点：桌面 ≥1280px 三栏、平板 768–1279px 两栏 + 轨迹抽屉、手机 <768px 单列 + 对话/团队/轨迹/记忆视图切换。
+- 记忆管理界面：桌面/平板顶栏“对话 / 记忆”模式切换，手机端视图标签含“记忆”；数据走 `/api/memories`（`Authorization: Bearer <token>`），不把 token 放入 URL 或日志；错误/空/未授权/加载状态需单独处理。
 - 保持以下行为不回归：连接/token 自动剥离、状态与情绪、Agent 状态与活动归属、流式对话与取消/错误卡、确认弹窗队列/焦点/Esc/批准拒绝、`#relay-status`、`#agent-live`/`#sr-announcer`、手机滚动位置恢复与 skip-link。
 - 修改 DOM 时保留接口文档 §1.4 列出的关键 ID 与图标模板；动态内容一律用 `textContent`，不要使用 `innerHTML`。
 - 浏览器调试：
@@ -84,6 +85,14 @@ docs/                   # 文档中心、系统设计、接口、协议、提示
 3. `src/littleq/agent/manager.py`：新增 Manager 工具调用该子 Agent（通常 `safe`，捕获异常返回 `ok=false`）；在 `TOOL_PERMISSIONS` 声明权限；必要时更新 `manager.md` 工具说明。
 4. 补测试：`tests/test_prompts.py`（组合/关键字）、`tests/test_agent_team.py`（`FunctionModel` 驱动结构化输出/失败隔离/事件顺序）。
 5. 更新 `README.md`、`docs/architecture.md`、`docs/interfaces.md`。
+
+### 5.2.1 记忆子系统维护要点
+
+- 数据位置：`settings.memory_db_path`（`LITTLEQ_DATA_DIR/memory.db`）；表 `memories`、`memory_links`、`memories_fts` 与同步触发器由 `MemoryStore.__init__` 幂等初始化，`PRAGMA user_version=1`。
+- `MemoryStore` 每次操作使用短连接事务（WAL、busy_timeout、外键开启），不要改为进程级长连接；不要与会话历史混表。
+- 记忆写入入口：网页/API → `MemoryStore`；Manager 明确记忆管理 → `manage_memory` → Memory Agent CRUD 工具 → `MemoryStore`；任务后自动复盘 → Memory Agent → `MemoryStore`。所有入口共用同一校验（表层 ≤120、深层标题 ≤80 且内容 ≤20000、重要度 1–5、关联仅 surface→deep）。
+- 修改检索/索引设计时同步测试：中文 3 字滑窗 FTS、1–2 字短查询 LIKE、FTS 不可用降级、索引使用计划与并发写。
+- `/api/memories*` 必须保持 Bearer token 校验（`hmac.compare_digest`）与 `Cache-Control: no-store`；不要新增无鉴权读取记忆的接口或日志输出记忆正文。
 
 ### 5.3 新增工具
 
@@ -149,4 +158,4 @@ docs/                   # 文档中心、系统设计、接口、协议、提示
 
 ## 8. 当前测试基线
 
-截至最近一次合并（PR #7 后）：`pytest -q` → **218 passed**；`ruff check .` 与 `ruff format --check src tests` 通过（全仓 format 检查会扫描 `docs/*.md` 中的 Python 代码块，`docs/interfaces.md` 存在基线遗留的代码块排版差异）。提交前请以本地实际输出为准更新验收报告，不要在文档中复制未经验证的数字。
+截至记忆系统交付（PR #8）：`pytest -q` → **259 passed**（本机若 `tmp_path` 根目录无权限，使用 `--basetemp=.pytest-tmp` 并清理）；`ruff check .` 与 `ruff format --check src tests` 通过（全仓 format 检查会扫描 `docs/*.md` 中的 Python 代码块，`docs/interfaces.md` 存在基线遗留的代码块排版差异）。提交前请以本地实际输出为准更新验收报告，不要在文档中复制未经验证的数字。

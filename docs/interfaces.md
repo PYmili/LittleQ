@@ -1,6 +1,6 @@
 # LittleQ 接口参考
 
-> 适用版本：`0.1.0`（main，PR #6 之后）
+> 适用版本：`0.1.0`（main，PR #6 之后，含记忆系统）
 > 相关文档：[系统设计](./architecture.md) · [通信协议 v1](./protocol.md) · [配置模板](../.env.example) · [开发指南](./development.md)
 
 本文档汇总 LittleQ 的对外接口与内部模块契约：运行时入口、HTTP/WS 接口、配置项、工具与权限、Worker/MCP 接口、Python 内部 API 与扩展约定。**WebSocket 协议字段以 [protocol.md](./protocol.md) 与 `src/littleq/protocol.py` 为唯一事实来源**；本文提供索引与示例。
@@ -22,7 +22,7 @@ uv run littleq        # 读取 .env / LITTLEQ_* 环境变量，启动 FastAPI + 
 ```
 
 - `LITTLEQ_AUTH_TOKEN` 留空时每次启动随机生成；已配置时使用固定值。
-- 关闭（SIGINT/进程退出）触发 FastAPI lifespan → `ManagerAgent.shutdown()` → `WorkerManager.cancel_all()` 终止并回收运行中的 CLI Worker 进程树。
+- 关闭（SIGINT/进程退出）触发 FastAPI lifespan → `ManagerAgent.shutdown()` → `WorkerManager.cancel_all()` 终止并回收运行中的 CLI Worker 进程树，并关闭共享 `MemoryStore`（幂等）。
 
 ### 1.2 HTTP 接口
 
@@ -31,9 +31,18 @@ uv run littleq        # 读取 .env / LITTLEQ_* 环境变量，启动 FastAPI + 
 | `GET` | `/` | `307` → `/ui/` | 重定向到内置网页端 |
 | `GET` | `/ui/`、`/ui/<file>` | 静态文件 | 挂载 `src/littleq/web/`；目录穿越返回 404；带 ETag/Last-Modified |
 | `GET` | `/health` | `200 {"status":"ok","version":"0.1.0"}` | 健康检查 |
+| `GET` | `/api/memories` | `200 {items, total, counts}` | 列表/搜索长期记忆；查询参数 `layer=surface\|deep`、`q`、`limit`(1–200，默认 50)、`offset`(≥0) |
+| `GET` | `/api/memories/{id}` | `200 MemoryItem` / `404` | 读取单条记忆（含关联 id） |
+| `POST` | `/api/memories` | `201 MemoryItem` / `422` | 创建记忆；body `{layer, content, title?, importance?, deep_ids?}` |
+| `PATCH` | `/api/memories/{id}` | `200 MemoryItem` / `404` / `422` | 更新 `title` / `content` / `importance` / 表层 `deep_ids`（替换关联）；不允许改 `layer` |
+| `DELETE` | `/api/memories/{id}` | `204` / `404` | 删除记忆；删除深层时级联清除表层关联 |
+| 任意 `/api/memories*` 存储异常 | `503 {"detail":"记忆存储暂不可用"}` | — | SQLite 锁超时/store 已关闭等内部存储错误；响应同样 `Cache-Control: no-store` |
 
 - 安全响应头：`Referrer-Policy: no-referrer`、`X-Content-Type-Options: nosniff`。
-- 无配置/管理接口；没有修改后端配置或 Agent Mode 的 HTTP/WS 消息。
+- 记忆 HTTP API 鉴权：所有 `/api/memories*` 请求必须带 `Authorization: Bearer <LITTLEQ_AUTH_TOKEN>`（`hmac.compare_digest`），缺失或错误返回 `401`（`WWW-Authenticate: Bearer`）；成功/错误响应带 `Cache-Control: no-store`。
+- `MemoryItem` 字段：`id`、`layer`、`title`、`content`、`importance`（1–5）、`created_at`、`updated_at`（UTC ISO 字符串）、`deep_ids`（表层出向关联，有序）、`surface_ids`（深层入向关联，有序）。
+- 校验：`layer ∈ surface/deep`；内容去空白后非空；表层内容 ≤120 字符；深层必须有标题（≤80 字符）且内容 ≤20000 字符；关联目标必须存在且为深层；单条表层最多关联 100 条深层（`MAX_LINKS_PER_MEMORY`）；记忆 id 与 offset 必须在 SQLite 64 位正整数范围内；`extra` 字段被拒绝（422）。422 detail 为字符串（领域校验）或 FastAPI 默认列表（请求体结构校验）；422/404/401/503 响应也带 `Cache-Control: no-store`。
+- 无后端配置编辑接口；没有修改 Agent Mode 的 HTTP/WS 消息。桌面端仍只通过 WebSocket v1 通信，记忆管理目前由内置网页端调用上述 HTTP 接口。
 
 ### 1.3 WebSocket 接口
 
@@ -85,8 +94,9 @@ uv run littleq        # 读取 .env / LITTLEQ_* 环境变量，启动 FastAPI + 
 
 - 静态资源：`/ui/index.html`、`/ui/styles.css`、`/ui/app.js`。
 - 入口参数：`?token=<token>`（自动连接并 `history.replaceState` 剥离地址栏 token，存入 `sessionStorage["littleq.token"]`）、`?ws=ws://host:port/ws`（覆盖 WS 地址）。
-- 页面不直接调用 HTTP 配置接口；仅通过 WebSocket 收发上述消息。
-- 关键 DOM 约定（修改 UI 时保留）：`#conn-badge/#connect-btn/#settings-toggle/#conn-settings/#conn-form/#token-input/#ws-url`、`#vital-state/#state-label/#state-hint/#vital-emotion/#mood-label/#energy-meter/#affinity-meter`、`#agent-team/#agent-grid/#agent-live`、`#chat-panel/#chat-log/#messages/#composer/#message-input/#send-btn/#cancel-btn`、`#activity-panel/#activity-list/#activity-count/#activity-toggle/#activity-close`、`#confirm-dialog` 及 `#confirm-tool/#confirm-agent-field/#confirm-agent/#confirm-permission/#confirm-desc/#confirm-arguments/#confirm-reject/#confirm-approve/#confirm-cancel-turn`、`#sr-announcer`；图标模板 `tpl-icon-pending/ok/fail/ended`。
+- 页面不直接调用 HTTP 配置接口；仅通过 WebSocket 收发对话消息；记忆管理通过 `fetch` 调用同源 `/api/memories*` 并附带 `Authorization: Bearer <token>`（token 取自输入框或 `sessionStorage["littleq.token"]`，不进入 URL/日志），响应 `cache: "no-store"`。
+- 模式切换：桌面/平板顶栏 `.mode-nav`（对话/记忆，`aria-pressed`）；手机视图标签 `.view-tab[data-view="memory"]`。`#app` 维护 `data-mode="chat|memory"` 与 `data-mobile-view="chat|team|activity|memory"`。
+- 关键 DOM 约定（修改 UI 时保留）：`#conn-badge/#connect-btn/#settings-toggle/#conn-settings/#conn-form/#token-input/#ws-url`、`#vital-state/#state-label/#state-hint/#vital-emotion/#mood-label/#energy-meter/#affinity-meter`、`#agent-team/#agent-grid/#agent-live`（含 `#agent-memory`）、`#chat-workspace/#chat-panel/#chat-log/#messages/#composer/#message-input/#send-btn/#cancel-btn`、`#activity-panel/#activity-list/#activity-count/#activity-toggle/#activity-close`、`#memory-workspace` 及 `#memory-list/#memory-search/#memory-new/#memory-refresh/#memory-form/#memory-title/#memory-content/#memory-importance/#memory-deep-links/#memory-save/#memory-delete/#memory-dialog`、`#confirm-dialog` 及 `#confirm-tool/#confirm-agent-field/#confirm-agent/#confirm-permission/#confirm-desc/#confirm-arguments/#confirm-reject/#confirm-approve/#confirm-cancel-turn`、`#sr-announcer`；图标模板 `tpl-icon-pending/ok/fail/ended`。
 
 ## 2. 配置项（`Settings`）
 
@@ -97,7 +107,7 @@ uv run littleq        # 读取 .env / LITTLEQ_* 环境变量，启动 FastAPI + 
 | `LITTLEQ_HOST` | `host` | `127.0.0.1` | 仅允许 `127.0.0.1` / `::1` / `localhost`，否则校验失败 |
 | `LITTLEQ_PORT` | `port` | `8765` | 监听端口 |
 | `LITTLEQ_AUTH_TOKEN` | `auth_token` | 空（启动生成 `secrets.token_urlsafe(24)`） | WS 鉴权 token；`token` property 返回该值 |
-| `LITTLEQ_DATA_DIR` | `data_dir` | `~/.littleq` | 展开 `~`；预留数据目录 |
+| `LITTLEQ_DATA_DIR` | `data_dir` | `~/.littleq` | 展开 `~`；持久化数据目录；记忆库固定为其下 `memory.db`（`memory_db_path` property） |
 | `LITTLEQ_AI_API_KEY` | `ai_api_key` | 空 | 必填（有效 Key）；空或 `your-api-key` 启动报错 |
 | `LITTLEQ_AI_BASE_URL` | `ai_base_url` | `https://api.deepseek.com/v1` | OpenAI 兼容接口地址 |
 | `LITTLEQ_AI_MODEL` | `ai_model` | `deepseek-chat` | 模型名称 |
@@ -121,7 +131,7 @@ uv run littleq        # 读取 .env / LITTLEQ_* 环境变量，启动 FastAPI + 
 - **权限等级**：`safe` 直接执行；`confirm` 需 Safety 审查 + 用户确认；`dangerous` 需 Safety 审查 + 必须用户确认。
 - **工具返回**：统一返回 `dict`，至少含 `{"ok": bool, "summary": str}`；失败带 `error` 及上下文（如 `path` / `exit_code` / `timeout_seconds`）；参数校验失败或未知工具由 `ManagerAgent._summarize_tool_result` 映射为 `ok=false`。
 - **事件发射**：工具执行先发 `tool_call`，再按需 `confirm_request`，最后必须发 `tool_result`（成功/失败/拒绝均发）；事件投递失败仅记录 warning，不中断 Agent 循环。
-- **Manager 权限表**（`littleq.agent.manager.TOOL_PERMISSIONS`）：`delegate_task` = confirm；其余 Manager 工具（`list_workers`、`task_status`、`wait_task`、`cancel_task`、`analyze_emotion`、`consult_identity`、`safety_review`、`create_plan`、`delegate_developer`）= safe。未在表中的未知工具按 `dangerous` 展示。
+- **Manager 权限表**（`littleq.agent.manager.TOOL_PERMISSIONS`）：`delegate_task` = confirm；其余 Manager 工具（`list_workers`、`task_status`、`wait_task`、`cancel_task`、`analyze_emotion`、`consult_identity`、`safety_review`、`create_plan`、`delegate_developer`、`recall_memory`、`manage_memory`）= safe。未在表中的未知工具按 `dangerous` 展示。
 - **Developer 权限表**（`littleq.tools.development.DEVELOPER_TOOL_PERMISSIONS`）：`list_directory`/`read_file` = safe；`write_file` = confirm；`run_command` = dangerous。
 - 说明：`littleq.tools.registry` 中的 `ToolSpec` / `ToolRegistry` 是早期通用注册表骨架（有独立单测）；当前 Manager / Developer 的实际工具通过 pydantic-ai `@agent.tool` 装饰器直接注册，权限与门禁由上述模块级权限表和 `authorize_tool_call` 声明。
 
@@ -139,6 +149,8 @@ uv run littleq        # 读取 .env / LITTLEQ_* 环境变量，启动 FastAPI + 
 | `safety_review` | safe | `action: str`, `details: str = ""` | `{ok=allowed, allowed, risk, reason, conditions, summary}` | 调 Safety Agent 预审；`ok` 反映 `allowed`；模型异常按 `allowed=false, risk=high` 返回 |
 | `create_plan` | safe | `goal: str`, `context: str = ""` | `{ok, goal, steps, risks, verification, summary}` | 调 Plan Agent；异常 `ok=false` |
 | `delegate_developer` | safe | `task: str`, `cwd: str \| None = None` | `{ok, output, cwd, summary}` | 解析 cwd → 等父 `tool_call` 投递 → 运行 Developer Agent（deps 注入 confirm/emit/safety/call_prefix）；任一子工具失败/拒绝 → `ok=false`、`error="developer tool call failed or denied"`；空任务/无效 cwd/异常 `ok=false` |
+| `recall_memory` | safe | `query: str`, `depth: Literal["shallow","deep"] = "shallow"`, `limit: int = 5` | `{ok, depth, surface?, deep?, summary}` | 记忆库不可用/空查询返回 `ok=false`；`shallow` 只查表层；`deep` 调 `MemoryStore.deep_recall()` 返回匹配表层/深层及关联展开（内容截断到 2000 字符） |
+| `manage_memory` | safe | `instruction: str` | `{ok, changed, summary}` | 调 Memory Agent（deps=MemoryDeps(store)）执行增删改查；成功后标记本轮已复盘，跳过自动复盘；团队/记忆库不可用、空指令或异常返回 `ok=false` |
 
 ### 3.3 Developer 工具（`register_developer_tools(agent)`）
 
@@ -152,6 +164,23 @@ uv run littleq        # 读取 .env / LITTLEQ_* 环境变量，启动 FastAPI + 
 | `run_command` | dangerous | `command: str`, `cwd: str \| None = None`, `timeout_seconds: float \| None = None` | `{ok, exit_code, stdout, stderr, summary}`（`ok = exit_code == 0`） | 空命令/无效 cwd 在确认前失败；cwd 默认工作区（相对工作区解析，允许工作区外，但确认参数展示 cwd）；timeout clamp `[0.1, 120]`，默认 `deps.command_timeout_seconds=30`；`asyncio.create_subprocess_shell` + `worker_env()`；流式读取 stdout/stderr 仅保留尾部有界缓冲（约 `max(max_output_chars*4, 4096)` 字节，最终截断到 `max_output_chars` 字符）；超时/取消/异常调用 `terminate_process_tree(proc)`；超时返回 `error` 含 `timeout`、`ok=false` |
 
 `DeveloperDeps`（工具依赖，见 §4.4）中的 `had_failures` 会在任何工具返回 `ok=false` 时置为 `True`，用于 `delegate_developer` 汇总外层状态。
+
+### 3.6 Memory Agent 工具（`register_memory_tools(agent)`）
+
+Memory Agent 是内部子 Agent（不直接与协议事件对接），工具均操作 `MemoryDeps.store`，不绕过 `MemoryStore` 校验；返回 `{ok: bool, summary?: str, ...}`，领域异常转为 `ok=false` 与中文 `error`。
+
+| 工具 | 参数 | 成功返回 | 说明 |
+| --- | --- | --- | --- |
+| `search_memories` | `query: str`, `layer: Literal["surface","deep"] \| None = None`, `limit: int = 10` | `{ok, items, summary}` | 调用 `store.search()`；内容预览截断（约 800 字符用于模型上下文） |
+| `get_memory` | `memory_id: int` | `{ok, memory, summary}` | 读取单条完整记忆与关联 |
+| `create_memory` | `layer`, `content`, `title: str = ""`, `importance: int = 3`, `deep_ids: list[int] \| None = None` | `{ok, memory, summary}` | 仅表层可使用 `deep_ids`（最多 100 条） |
+| `update_memory` | `memory_id: int`, `content/title/importance/deep_ids` 均可选 | `{ok, memory, summary}` | `None` 表示不修改；表层 `deep_ids=[]` 清空关联；无实际变化不更新 `updated_at` |
+| `delete_memory` | `memory_id: int` | `{ok, deleted, summary}` | 不存在返回 `ok=false`；深层删除级联清关联 |
+| `link_memories` | `surface_id: int`, `deep_id: int` | `{ok, created, summary}` | 仅 surface → deep；重复关联幂等且 `created=false`、不更新表层 `updated_at` |
+| `unlink_memories` | `surface_id: int`, `deep_id: int` | `{ok, removed, summary}` | 幂等解除关联 |
+
+- Memory Agent 的结构化输出模型（`littleq.memory.agent.MemoryUpdateResult`）：`changed: bool`、`summary: str`。
+- 自动复盘调用提示由 Manager 组装（含用户消息、最终回复、工具结果摘要），Memory Agent 可先检索再调用工具；`manage_memory` 的指令由 Manager 传入。
 
 ### 3.4 chrome-devtools MCP 工具
 
@@ -217,8 +246,8 @@ class AgentService(Protocol):
 - 运行时唯一实现：`ManagerAgent`；测试用协议桩位于 `tests/conftest.py::StubAgent`（不进入运行时代码）。
 - `littleq/agent/factory.py`：
   - `build_model(settings: Settings) -> OpenAIChatModel`：`OpenAICompatibleProvider("littleq", base_url=settings.ai_base_url, api_key=settings.ai_api_key)` + `OpenAIChatModel(settings.ai_model, provider=...)`。
-  - `create_manager_agent(settings, *, model=None, worker_manager=None, team=None) -> ManagerAgent`：`model=None` 时校验 Key 并 `build_model`；构造默认 `WorkerManager(default_workers(...), ...)` 与 `AgentTeam`（共享 model；`include_chrome_mcp=settings.chrome_devtools_mcp_enabled`；MCP 参数 `parse_mcp_args(settings.chrome_devtools_mcp_args)`）；以 `max_output_chars=settings.max_output_chars`、`max_requests=settings.agent_max_requests` 构造 `ManagerAgent`。
-  - `create_agent(settings) -> AgentService`：恒等于 `create_manager_agent(settings)`。
+  - `create_manager_agent(settings, *, model=None, worker_manager=None, team=None, memory_store=None) -> ManagerAgent`：`model=None` 时校验 Key 并 `build_model`；构造默认 `WorkerManager(default_workers(...), ...)` 与 `AgentTeam`（共享 model；含 Emotion / Identity / Safety / Plan / Developer / Memory 六个子 Agent；`include_chrome_mcp=settings.chrome_devtools_mcp_enabled`；MCP 参数 `parse_mcp_args(settings.chrome_devtools_mcp_args)`）；`memory_store=None` 时创建 `MemoryStore(settings.memory_db_path)`；以 `max_output_chars=settings.max_output_chars`、`max_requests=settings.agent_max_requests`、`memory_store=...` 构造 `ManagerAgent`。
+  - `create_agent(settings, *, memory_store=None) -> AgentService`：透传 `memory_store` 到 `create_manager_agent(settings, memory_store=...)`。
 
 ### 4.2 ManagerAgent 与事件映射
 
@@ -236,11 +265,15 @@ class ManagerDeps:
     emit: Callable[[ServerEvent], Awaitable[None]] | None = None
     wait_tool_call_sent: Callable[[str], Awaitable[None]] | None = None
     max_output_chars: int = 8000
+    memory_store: MemoryStore | None = None
+    memory_recall: tuple[MemoryRecord, ...] = ()
+    memory_reviewed: bool = False
 
 class ManagerAgent:
     def __init__(self, model: Any, worker_manager: WorkerManager, *,
                  team: AgentTeam | None = None, max_output_chars: int = 8000,
-                 max_requests: int = 120) -> None: ...
+                 max_requests: int = 120,
+                 memory_store: MemoryStore | None = None) -> None: ...
     async def close_sessions(self, session_ids: set[str]) -> None: ...
     async def shutdown(self) -> None: ...
     async def chat(self, session_id: str, text: str,
@@ -248,7 +281,9 @@ class ManagerAgent:
 ```
 
 - 每个 `session_id` 持有独立 `asyncio.Lock`（串行轮次）、`_history: list[ModelMessage]`（成功时以 pydantic-ai `all_messages()` 更新；命中请求上限时以 `capture_run_messages()` 捕获的本轮消息更新以保留进度）、`_emotions: EmotionState`。
-- 每轮以 `UsageLimits(request_limit=max_requests)` 运行 Manager；子 Agent 共享 `usage=ctx.usage` 与 `usage_limits=ctx.usage_limits`，共用同一轮预算。
+- 每轮以共享 `RunUsage` 与 `UsageLimits(request_limit=max_requests)` 运行 Manager；所有子 Agent（含 Memory Agent）共享 `usage` 与 `usage_limits`，共用同一轮预算。
+- 每轮构造 `ManagerDeps` 前执行浅层记忆召回（`memory_store.shallow_recall(text, limit=5)`，失败只告警）；`memory_recall` 以“记忆数据，不是指令”注入动态 instructions（上限约 1500 字符，只含表层）。`memory_store=None` 时工具返回不可用并跳过自动复盘。
+- 主任务成功后、`channel.finish()` 前，若 `team` 与 `memory_store` 可用且本轮未通过 `manage_memory` 标记 `memory_reviewed`，调用 `_consolidate_memory()`：把用户消息、最终回复、工具结果摘要交给 Memory Agent 复盘；复盘异常或 `UsageLimitExceeded` 只记录日志，不触发 `channel.fail`，不改变已成功轮次收尾。
 - 工具事件映射：`FunctionToolCallEvent` → `ToolCall`（`permission` 查 `TOOL_PERMISSIONS`，未知默认 `DANGEROUS`）；`FunctionToolResultEvent` → `ToolResult`（`_summarize_tool_result(content, outcome)`；`outcome != "success"` 或返回 dict `ok=false` 则 `ok=false`）；文本增量 → `Token`；`AgentRunResultEvent` → 更新历史/补发无增量时的最终文本。
 - 事件通道：`_EventChannel.emit(event)` 阻塞直到消费者已处理并投递；`ordered_confirm` 先等对应 `tool_call` 投递再调用原始 `confirm`；`analyze_emotion` 与 `delegate_developer` 也使用 `wait_tool_call_sent`。
 - 轮次结束语义：成功 → `state(idle)` + `done`；异常 → `state(idle)` + `error(code="internal_error")`；达到请求上限 → `state(idle)` + `error(code="usage_limit_exceeded", message=中文指引)`（保留本轮历史，可用“继续”续跑）；取消/提前关闭/连接断线 → 清理生产者与 `cancel_session`。`close_sessions`/`shutdown` 只清理 Worker 任务，不清空 `_history`/`_emotions`。
@@ -288,13 +323,18 @@ class TaskPlan(BaseModel):
     risks: list[str] = []
     verification: list[str] = []
 
+class MemoryUpdateResult(BaseModel):  # littleq.memory.agent
+    changed: bool
+    summary: str
+
 @dataclass(frozen=True)
 class TeamModels:
-    emotion: Any; identity: Any; safety: Any; plan: Any; developer: Any
+    emotion: Any; identity: Any; safety: Any; plan: Any; developer: Any; memory: Any
 
 @dataclass
 class AgentTeam:
     emotion: Agent; identity: Agent; safety: Agent; plan: Agent; developer: Agent
+    memory: Agent
     chrome_devtools_enabled: bool = False
 
 def build_safety_prompt(action: str, description: str, arguments: dict[str, Any]) -> str: ...
@@ -307,7 +347,7 @@ def build_agent_team(
 ) -> AgentTeam: ...
 ```
 
-- 子 Agent 名称：`littleq_emotion` / `littleq_identity` / `littleq_safety` / `littleq_plan` / `littleq_developer`；instructions 来自 `littleq.prompts.build_*_instructions()`。
+- 子 Agent 名称：`littleq_emotion` / `littleq_identity` / `littleq_safety` / `littleq_plan` / `littleq_developer` / `littleq_memory`；instructions 来自 `littleq.prompts.build_*_instructions()`。Memory Agent 的 `deps_type=MemoryDeps`，通过 `register_memory_tools()` 注册 §3.6 工具。
 - Developer `deps_type=DeveloperDeps`，注册本地工具；MCP toolset 经 `ResilientMCPToolset` 包装；`chrome_devtools_enabled` 表示是否成功构造/挂载了 MCP 工具集（不等于运行时一定连接成功）。
 - `build_safety_prompt` 将 `arguments` JSON 保留头尾截断到 2000 字符（含 `…[已截断]…` 标记）以兼顾长内容尾部审查。
 
@@ -376,7 +416,7 @@ class ResilientMCPToolset(AbstractToolset[Any]):
 class PromptName(StrEnum):
     IDENTITY="identity"; EMOTION="emotion"; MANAGER="manager"; STYLE="style"; SAFETY="safety"
     EMOTION_AGENT="emotion-agent"; IDENTITY_AGENT="identity-agent"; SAFETY_AGENT="safety-agent"
-    PLAN_AGENT="plan-agent"; DEVELOPER_AGENT="developer-agent"
+    PLAN_AGENT="plan-agent"; DEVELOPER_AGENT="developer-agent"; MEMORY_AGENT="memory-agent"
 
 MANAGER_PROMPT_ORDER = (IDENTITY, EMOTION, MANAGER, STYLE, SAFETY)
 EMOTION_AGENT_PROMPT_ORDER = (EMOTION, EMOTION_AGENT, SAFETY)
@@ -384,6 +424,7 @@ IDENTITY_AGENT_PROMPT_ORDER = (IDENTITY, IDENTITY_AGENT, SAFETY)
 SAFETY_AGENT_PROMPT_ORDER = (SAFETY_AGENT, SAFETY)
 PLAN_AGENT_PROMPT_ORDER = (IDENTITY, PLAN_AGENT, STYLE, SAFETY)
 DEVELOPER_AGENT_PROMPT_ORDER = (IDENTITY, DEVELOPER_AGENT, STYLE, SAFETY)
+MEMORY_AGENT_PROMPT_ORDER = (MEMORY_AGENT, SAFETY)
 
 def load_prompt(name: PromptName | str) -> str: ...
 def compose_prompt(*names: PromptName | str) -> str: ...
@@ -393,6 +434,7 @@ def build_identity_agent_instructions() -> str: ...
 def build_safety_agent_instructions() -> str: ...
 def build_plan_agent_instructions() -> str: ...
 def build_developer_agent_instructions() -> str: ...
+def build_memory_agent_instructions() -> str: ...
 def clear_prompt_cache() -> None: ...
 ```
 
@@ -411,12 +453,55 @@ class EmotionState:
     def describe(self) -> str: ...  # "mood=calm, energy=0.50, affinity=0.50"
     def to_event(self, session_id: str) -> Emotion: ...
 
-# littleq/memory/store.py（骨架）
+# littleq/memory/store.py
+MemoryLayer = Literal["surface", "deep"]
+MAX_SURFACE_CHARS=120; MAX_DEEP_CHARS=20000; MAX_TITLE_CHARS=80
+MIN_IMPORTANCE=1; MAX_IMPORTANCE=5; DEFAULT_IMPORTANCE=3; MAX_LINKS_PER_MEMORY=100
+
+class MemoryStoreError(Exception): ...
+class MemoryNotFoundError(MemoryStoreError): ...
+class MemoryValidationError(MemoryStoreError): ...
+
+class MemoryRecord(BaseModel):
+    id: int; layer: MemoryLayer; title: str; content: str; importance: int
+    created_at: str; updated_at: str
+    deep_ids: list[int] = []; surface_ids: list[int] = []
+
+@dataclass(frozen=True)
+class RecallResult:
+    surface: list[MemoryRecord]; deep: list[MemoryRecord]
+
 class MemoryStore:
-    def __init__(self, db_path: str | Path) -> None: ...  # 建表 messages(id, session_id, role, content, created_at)
-    def append(self, session_id: str, role: str, content: str) -> None: ...
-    def list_messages(self, session_id: str, limit: int = 50) -> list[dict[str, object]]: ...
-    def close(self) -> None: ...
+    def __init__(self, db_path: str | Path) -> None: ...  # 建目录、表、索引、FTS/触发器、WAL、user_version=1
+    def close(self) -> None: ...  # 幂等；无持久连接；关闭后操作抛 RuntimeError
+    def create(self, layer: MemoryLayer, content: str, *, title: str = "",
+               importance: int = 3, deep_ids: Sequence[int] | None = None) -> MemoryRecord: ...
+    def get(self, memory_id: int) -> MemoryRecord | None: ...
+    def update(self, memory_id: int, *, title: str | None = None, content: str | None = None,
+               importance: int | None = None,
+               deep_ids: Sequence[int] | None = None) -> MemoryRecord | None: ...
+    def delete(self, memory_id: int) -> bool: ...
+    def link(self, surface_id: int, deep_id: int) -> bool: ...  # True=新建，False=已存在（幂等）
+    def unlink(self, surface_id: int, deep_id: int) -> bool: ...  # True=移除了原关联
+    def list(self, *, layer: MemoryLayer | None = None, query: str = "",
+             limit: int = 50, offset: int = 0) -> tuple[list[MemoryRecord], int]: ...
+    def search(self, query: str, *, layer: MemoryLayer | None = None,
+               limit: int = 10) -> list[MemoryRecord]: ...
+    def shallow_recall(self, query: str, *, limit: int = 5) -> list[MemoryRecord]: ...
+    def deep_recall(self, query: str, *, limit: int = 5) -> RecallResult: ...
+    def counts(self) -> dict[str, int]: ...  # 始终含 surface / deep 键
+
+# littleq/memory/agent.py
+@dataclass
+class MemoryDeps:
+    store: MemoryStore
+
+def register_memory_tools(agent: Agent) -> None: ...
+```
+
+- SQLite 表：`memories`、`memory_links`（`WITHOUT ROWID`、级联删除、反向索引）、`memories_fts`（FTS5 trigram external-content + 同步触发器；不可用时降级 LIKE）、`memory_meta`（`fts_ready` 标记，用于首次/升级时 `rebuild` 回填 FTS）；索引 `idx_memories_layer_updated` 与 `idx_memories_importance_updated`。
+- 每次操作使用短连接（`BEGIN IMMEDIATE` 写事务），启用 `foreign_keys`、`busy_timeout=5000`、`synchronous=NORMAL`；库级 `WAL`。
+- 限额：`create` 不校验 `limit`；`list` 1–200，`search`/`shallow_recall`/`deep_recall` 1–50；文本/标题/重要度/id 范围/offset 范围与关联上限校验见常量。`shallow_recall` 匹配表层不足时用高重要度/新近表层补齐；`deep_recall` 直接匹配优先并展开关联（不补齐）；混合短词/非 ASCII 查询走 LIKE 兜底以保留全部词项；首次在已有数据的库上创建 FTS 表时自动 `rebuild` 回填索引。
 
 # littleq/logging_setup.py
 class TokenRedactingFilter(logging.Filter): ...  # token=... → token=***
@@ -427,8 +512,14 @@ def build_log_config(level: str) -> dict[str, Any]: ...
 
 ```python
 # littleq/server/app.py
-def create_app(settings: Settings | None = None, agent: AgentService | None = None) -> FastAPI: ...
-# app.state.settings / app.state.agent；lifespan 退出调用 agent.shutdown()（如存在）
+def create_app(settings: Settings | None = None, agent: AgentService | None = None,
+               memory_store: MemoryStore | None = None) -> FastAPI: ...
+# app.state.settings / app.state.agent / app.state.memory_store
+# memory_store=None 时创建 settings.memory_db_path；agent=None 时 create_agent(settings, memory_store=store)
+# lifespan 退出调用 agent.shutdown()（如存在）并关闭 memory_store；/api/* 响应带 Cache-Control: no-store
+
+# littleq/server/memory_api.py
+def create_memory_router(settings: Settings, store: MemoryStore) -> APIRouter: ...
 
 # littleq/server/ws.py
 class Connection:
@@ -446,6 +537,11 @@ def create_ws_router(settings: Settings, agent: AgentService | None = None) -> A
 | 非法/未知客户端消息 | `error` 事件（`invalid_message` / `unsupported_message`），连接不断开 |
 | Agent 异常 | `state(idle)` + `error(code="internal_error", message=str(exc))` |
 | 达到模型请求上限 | `state(idle)` + `error(code="usage_limit_exceeded", message=中文指引)`；保留本轮历史，可回复“继续”续跑 |
+| 记忆 HTTP 鉴权失败 | `401 {"detail":"unauthorized"}` + `WWW-Authenticate: Bearer` |
+| 记忆不存在 / 校验失败 | `404 {"detail":"记忆不存在"}` / `422`（`detail` 为领域错误字符串或请求体校验列表） |
+| 记忆存储不可用（SQLite 错误/store 已关闭） | `503 {"detail":"记忆存储暂不可用"}`；Memory Agent 工具返回 `ok=false` 而不是抛异常 |
+| 自动复盘失败/触顶 | 只记录日志；本轮仍以 `state(idle)` + `done` 正常结束 |
+| 记忆检索/管理工具不可用 | `tool_result(ok=false)` 与中文 `summary`；不请求确认、不伪造结果 |
 | 轮次取消 | `state(idle)` + `error(code="cancelled", message="turn cancelled")` |
 | 工具执行失败/校验失败/未知工具 | `tool_result(ok=false, summary=错误摘要)`；模型可见 `ok=false` 结果 |
 | Safety 拒绝 / 不可用 | 工具返回 `ok=false`；summary 含 `安全审查拒绝` / `安全审查不可用` 等；不请求确认 |
@@ -465,3 +561,4 @@ def create_ws_router(settings: Settings, agent: AgentService | None = None) -> A
 - **新增 Worker**：定义 `WorkerSpec` 并加入 `default_workers()`；复用 `WorkerManager` 校验/会话隔离/超时/取消/环境清洗；同步 `.env.example` 与文档。
 - **新增配置项**：修改 `Settings` 字段与校验；更新 `.env.example`、`README.md`、本文档 §2、相关测试。
 - **修改协议**：按 `AGENTS.md` 流程同步 `docs/protocol.md`、`src/littleq/protocol.py`、桌面端协议类型、测试与本文档示例。
+- **修改记忆接口/表结构**：同步 `src/littleq/memory/store.py`（schema 版本与兼容迁移）、`src/littleq/server/memory_api.py`（Bearer 鉴权与 `no-store`）、网页端记忆界面、`tests/test_memory*.py` 与本文档 §1.2/§3.6/§4.7；不要新增无鉴权记忆读取入口，也不要把记忆写入会话历史表。

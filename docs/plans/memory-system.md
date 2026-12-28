@@ -2,7 +2,7 @@
 
 > 分支：`feat/memory-system`
 > 基线：`main @ 8299b6f`
-> 状态：开发中
+> 状态：验收通过，待合并
 > 结果：[验收报告](../reports/memory-system.md)
 
 ## 1. 目标
@@ -62,14 +62,14 @@
 
 ## 3. 验收标准
 
-- [ ] SQLite 表、索引、FTS5/触发器、WAL 与级联删除生效；CRUD、校验、关联与中文/英文/短查询检索均有测试
-- [ ] `shallow_recall` 只返回表层并优先匹配；`deep_recall` 返回匹配深层与关联深层详情
-- [ ] Memory Agent 可通过工具完成增删改查与关联；Manager 每轮前注入相关表层记忆；`recall_memory` 浅/深检索与 `manage_memory` 工作
-- [ ] 任务成功后自动复盘更新记忆；复盘失败不影响 `done`；共享请求预算
-- [ ] `/api/memories` 鉴权、CRUD、搜索、校验、404/401/422 与 `no-store` 均有测试
-- [ ] 网页端记忆管理可创建/编辑/删除/搜索/筛选/关联；桌面、平板、手机与矮视口通过 chrome-devtools 验收，无控制台错误与溢出
-- [ ] 全量 pytest、ruff check、ruff format --check src tests 通过；性能基准（数千条记忆 + 检索）有可复现数据
-- [ ] 独立审查无遗留 blocker/major，验收报告完成
+- [x] SQLite 表、索引、FTS5/触发器、WAL 与级联删除生效；CRUD、校验、关联与中文/英文/短查询检索均有测试
+- [x] `shallow_recall` 只返回表层并优先匹配；`deep_recall` 返回匹配深层与关联深层详情
+- [x] Memory Agent 可通过工具完成增删改查与关联；Manager 每轮前注入相关表层记忆；`recall_memory` 浅/深检索与 `manage_memory` 工作
+- [x] 任务成功后自动复盘更新记忆；复盘失败不影响 `done`；共享请求预算
+- [x] `/api/memories` 鉴权、CRUD、搜索、校验、404/401/422/503 与 `no-store` 均有测试
+- [x] 网页端记忆管理可创建/编辑/删除/搜索/筛选/关联；桌面、平板、手机与矮视口通过 chrome-devtools 验收，无控制台错误与溢出
+- [x] 全量 pytest（259 passed）、ruff check、ruff format --check src tests 通过；性能基准有可复现数据
+- [x] 独立审查无遗留 blocker/major，验收报告完成
 
 ## 4. 风险与回滚
 
