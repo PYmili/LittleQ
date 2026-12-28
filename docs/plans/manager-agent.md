@@ -2,8 +2,8 @@
 
 > 分支：`feat/python-backend-init`（PR [#1](https://github.com/PYmili/LittleQ/pull/1) 尚未合并，本次在其上继续提交）
 > 基线：`c73374d`
-> 状态：开发中
-> 结果：待验收
+> 状态：验收通过（待合并）
+> 结果：[验收报告](../reports/manager-agent.md)
 
 ## 1. 目标
 
@@ -16,17 +16,17 @@
 - 依赖：`pydantic-ai-slim[openai]`（Manager Agent 的模型/工具/流式事件）+ `psutil`（子进程树取消与回收）
 - `workers` 模块：
   - `WorkerSpec`（CLI Worker 定义：命令、参数模板、超时、说明）
-  - `WorkerManager`（内存任务表：`delegate` / `status` / `wait` / `cancel` / `list_workers`；输出尾部截断、并发上限、超时、进程树终止）
-  - 默认 Worker：检测本机 `claude` CLI 并生成非交互调用规格（`-p --output-format text --permission-mode acceptEdits --no-session-persistence`）
+  - `WorkerManager`（内存任务表：`delegate` / `status` / `wait` / `cancel` / `list_workers` / `cancel_session` / `cancel_all`；任务绑定 `session_id`、输出尾部截断、并发上限、超时、进程树终止、子进程环境剔除敏感变量）
+  - 默认 Worker：检测本机 `claude` CLI 并生成非交互调用规格（`-p --output-format text --permission-mode acceptEdits --permission-prompts none --max-budget-usd 5 --no-session-persistence`，任务经 stdin 传入）
 - `ManagerAgent`（实现 `AgentService`）：
   - 基于 `pydantic-ai` `Agent` + `OpenAIChatModel` + `OpenAICompatibleProvider`（复用现有 `LITTLEQ_AI_*` 配置）
   - 工具：`list_workers`（safe）、`delegate_task`（confirm，需用户确认后才会启动 Worker）、`task_status`（safe）、`wait_task`（safe）、`cancel_task`（safe）
   - 流式事件映射为协议事件：`state(thinking)`、`token`、`tool_call`、`confirm_request`（经确认回调）、`tool_result`、`state(idle)`、`done` / `error`
   - 按 `session_id` 维护会话消息历史（内存）
-- WebSocket 确认流打通：`AgentService.chat` 增加确认回调；`Connection` 实现 `confirm_request` / `confirm_response` 的 pending future（按 `(session_id, call_id)` 隔离），用户拒绝时工具不执行
-- 配置：`LITTLEQ_AGENT_MODE`（`placeholder` / `manager`，默认 `placeholder`）、`LITTLEQ_WORKER_TIMEOUT_SECONDS`、`LITTLEQ_MAX_WORKER_TASKS`、`LITTLEQ_MAX_OUTPUT_CHARS`
-- 依赖与文档同步：`pyproject.toml`、`uv.lock`、`.env.example`、`docs/tech-selection.md`、`README.md`、`AGENTS.md`
-- 测试：WorkerManager 生命周期（成功/失败/超时/取消/cwd 校验/并发上限）、ManagerAgent 事件映射与确认流（`FunctionModel` 驱动，不访问真实模型）、WS 确认流（批准/拒绝/跨会话错配）
+- WebSocket 确认流打通：`AgentService.chat` 增加确认回调；`Connection` 实现 `confirm_request` / `confirm_response` 的 pending future（按 `(session_id, call_id)` 隔离），用户拒绝时工具不执行；`cancel`/替换/断线/服务关闭清理该会话 Worker
+- 配置：`LITTLEQ_AGENT_MODE`（`placeholder` / `manager`，默认 `placeholder`）、`LITTLEQ_WORKER_TIMEOUT_SECONDS`、`LITTLEQ_MAX_WORKER_TASKS`、`LITTLEQ_MAX_OUTPUT_CHARS`、`LITTLEQ_CLAUDE_PERMISSION_MODE`、`LITTLEQ_CLAUDE_MAX_BUDGET_USD`
+- 依赖与文档同步：`pyproject.toml`、`uv.lock`、`.env.example`、`docs/tech-selection.md`、`README.md`、`AGENTS.md`、`docs/protocol.md`
+- 测试：WorkerManager 生命周期（成功/失败/超时/取消/cwd 校验/并发上限/会话归属/环境隔离/UTF-8 校验）、ManagerAgent 事件映射与确认流（`FunctionModel` 驱动，不访问真实模型）、WS 确认流与取消/断线清理（批准/拒绝/跨会话错配/后台任务取消/断线终止 Worker）
 
 ### 不在本次范围
 
@@ -73,6 +73,8 @@ state(thinking) → tool_call(delegate_task, permission=confirm)
 | `LITTLEQ_WORKER_TIMEOUT_SECONDS` | `600` | 单个 Worker 任务默认超时 |
 | `LITTLEQ_MAX_WORKER_TASKS` | `4` | 同时运行的任务上限 |
 | `LITTLEQ_MAX_OUTPUT_CHARS` | `8000` | 任务输出尾部保留字符数 |
+| `LITTLEQ_CLAUDE_PERMISSION_MODE` | `acceptEdits` | Claude Worker 权限模式（`acceptEdits`/`auto`/`bypassPermissions`/`manual`/`dontAsk`/`plan`） |
+| `LITTLEQ_CLAUDE_MAX_BUDGET_USD` | `5` | Claude Worker 单任务预算上限（美元，`0` 不限制） |
 
 ## 4. 任务拆分
 
@@ -87,24 +89,24 @@ state(thinking) → tool_call(delegate_task, permission=confirm)
 
 ## 5. 测试 / 审查 / 验收
 
-- 单元：WorkerManager（成功/失败/超时/取消/参数校验/并发上限/输出截断）、命令构造（含 Windows `.cmd` 包装）
-- 集成：真实子进程假 Worker 生命周期；`FunctionModel` 驱动 ManagerAgent 流式事件与工具调用；WS 确认批准/拒绝/跨会话错配
-- 负例：未确认不启动 Worker；未知 Worker/任务；非法 cwd；并发超限；工具异常返回结构化错误
-- 不涉及真实外部请求：`pydantic_ai.models.ALLOW_MODEL_REQUESTS = False` 在测试中禁用真实模型请求
-- 压测：不适用（本地单用户编排，无吞吐指标）；保留 20 并发 WS 冒烟回归
-- 独立审查：1 个未参与实现的子代理按后端/安全/协议维度审查 diff，修复后同一代理复核
-- 既有失败基线：31 passed（上一次验收，无失败）；改后对比
+- 单元：WorkerManager（成功/失败/超时/取消/参数校验/并发上限/输出截断/会话归属/环境隔离）、命令构造（含 Windows `.cmd` 包装）
+- 集成：真实子进程假 Worker 生命周期；`FunctionModel` 驱动 ManagerAgent 流式事件与工具调用；WS 确认批准/拒绝/跨会话错配/运行中 Worker 取消与断线清理
+- 负例：未确认/无确认通道不启动 Worker；未知 Worker/任务；非法 cwd；并发超限；非法 UTF-8；参数校验失败与未知工具 `ok=false`；模型异常后清理 Worker
+- 不涉及真实外部请求：`pydantic_ai.models.ALLOW_MODEL_REQUESTS = False` 在 `tests/conftest.py` 的 autouse fixture 中禁用真实模型请求
+- 压测：不适用（本地单用户编排，无吞吐指标）；验收阶段执行 20 并发 WS 冒烟（结果见验收报告，未作为独立压测脚本入库）
+- 独立审查：1 个未参与实现的子代理按后端/安全/协议维度审查 diff，修复后同一代理两次复核
+- 既有失败基线：31 passed（上一次验收，无失败）；改后 62 passed
 
 ## 6. 验收标准
 
-- [ ] `pydantic-ai-slim[openai]` 与 `psutil` 加入依赖且 `uv sync` 成功
-- [ ] WorkerManager 全部单测通过，真实子进程假 Worker 可成功/失败的 delegate → wait → 结果汇总，可 cancel/timeout
-- [ ] ManagerAgent 使用 pydantic-ai，事件流映射符合协议；`delegate_task` 必须经确认回调批准才启动进程，拒绝不启动
-- [ ] WS `confirm_request` / `confirm_response` 端到端可用，按 `(session_id, call_id)` 隔离
-- [ ] `LITTLEQ_AGENT_MODE=manager` 时 `create_app` 构造 ManagerAgent；默认 `placeholder` 不破坏既有 31 个测试
-- [ ] `uv run ruff check .`、`uv run ruff format --check .`、`uv run pytest -q` 全部通过
-- [ ] 文档（README / AGENTS / tech-selection / .env.example）同步
-- [ ] 独立审查无遗留 blocker/major，提交并推送
+- [x] `pydantic-ai-slim[openai]` 与 `psutil` 加入依赖且 `uv sync` 成功
+- [x] WorkerManager 全部单测通过，真实子进程假 Worker 可成功/失败的 delegate → wait → 结果汇总，可 cancel/timeout
+- [x] ManagerAgent 使用 pydantic-ai，事件流映射符合协议；`delegate_task` 必须经确认回调批准才启动进程，拒绝不启动
+- [x] WS `confirm_request` / `confirm_response` 端到端可用，按 `(session_id, call_id)` 隔离
+- [x] `LITTLEQ_AGENT_MODE=manager` 时 `create_app` 构造 ManagerAgent；默认 `placeholder` 不破坏既有测试
+- [x] `uv run ruff check .`、`uv run ruff format --check .`、`uv run pytest -q` 全部通过（62 passed）
+- [x] 文档（README / AGENTS / tech-selection / protocol / .env.example）同步
+- [x] 独立审查无遗留 blocker/major，提交并推送
 
 ## 7. 风险与回滚
 

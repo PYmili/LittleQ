@@ -1,7 +1,7 @@
 # Manager Agent 与本地 CLI Worker 编排 验收报告
 
 - 日期：2026-12-28
-- 分支：`feat/python-backend-init`（基线 `c73374d`，功能提交 `eea2142`、文档 `af785dd`、审查修复 `93f2aa5`）
+- 分支：`feat/python-backend-init`（基线 `c73374d`，功能提交 `eea2142`、文档 `af785dd`、审查修复 `93f2aa5` / `5bdfbb7`）
 - 环境：Windows 11；Python 3.12.16（uv 管理）；uv 0.13.6；pydantic-ai-slim 2.84.0；psutil 7.2.2；本地服务端口 18769 / 18770（冒烟）
 - 设计规格：[开发计划](../plans/manager-agent.md) · [技术选型](../tech-selection.md) · [协议 v1](../protocol.md)
 
@@ -24,11 +24,11 @@
 ## 测试与压测
 
 - `uv run ruff check .` → All checks passed
-- `uv run ruff format --check .` → 41 files already formatted
-- `uv run pytest -q` → **59 passed**（2.43s；无 warning）
+- `uv run ruff format --check .` → 42 files already formatted
+- `uv run pytest -q` → **62 passed**（3.22s；无 warning）
 - 真实子进程验证：Worker 生命周期测试运行真实 Python 假 Worker（非 mock subprocess），含超时/取消/环境隔离/输出截断
 - 真实模型 / 真实 `claude` CLI 调用：**未运行**（无可用模型 Key；真实 `claude` 调用会消耗配额且不可控）。替代证据：`FunctionModel` 驱动完整工具与确认事件流、命令构造单测验证 `cmd.exe /c claude.CMD -p ... --permission-mode acceptEdits --permission-prompts none --max-budget-usd 5`，并依据 Tavily 核实 `echo prompt | claude -p` 的 stdin 用法
-- 既有失败基线：上轮 31 passed 无失败；本轮 59 passed
+- 既有失败基线：上轮 31 passed 无失败；本轮 62 passed
 - 并发冒烟（端口 18770，placeholder 模式）：20 个并发 WS 连接各自 `ready → ping → chat → done`，**20/20 完成，0 错误**，总耗时 0.06s，p50 27ms，p95 28ms，max 50ms
 - 压测：未运行独立压测（本地单用户管理场景，无吞吐 SLA）；以并发冒烟作为替代证据
 
@@ -43,7 +43,9 @@
   - major 4 工具参数校验失败/未知工具误报 `ok=true` → 以 `ToolReturnPart.outcome` 判定，提取可读错误摘要；补单测与事件流测试
   - major 5 Claude Worker 权限能力与文档不符、无预算上限 → 增加 `--permission-prompts none`、`--max-budget-usd 5`（可配置 0 关闭），权限模式可配置，修正描述与文档
   - minor：取消/等待工具状态语义、确认描述使用解析后的绝对 cwd 与任务摘要、Worker 环境变量剔除敏感项、任务记录上限 100 与 16 位 task_id、同会话锁串行、全局模型开关移入 conftest autouse fixture、文档状态同步
-- 同一审查代理复核：见“复核结论”（待补）
+- 第一次复核（`93f2aa5` 后）：确认前述 5 条 major 已修复，但指出 2 条剩余 major——① 空闲会话（上轮已 `done`、Worker 仍在后台）的 `cancel` 不终止 Worker；② 取消发生在事件发送暂停点或 Manager 异常结束时不清理 Worker、`task_id` 丢失 → 修复（`5bdfbb7`）：WS `cancel`/替换轮次统一 `_close_session_workers`；`ManagerAgent.chat` 用 `completed` 标志在 `finally` 中未完成即 `cancel_session`；`terminate_process_tree` 的 `proc.wait()` 加超时；补 3 个回归测试（后台任务取消、生成器提前关闭、模型异常后清理）
+- 最终复核（`5bdfbb7` 后）：**无剩余 blocker / major，修复验证通过**；62 passed、ruff 通过、无残留测试 Worker 进程
+- 最终复核非阻断 caveat：极端情况下 terminate/kill 均失败时进程可能仍存活且无告警日志；多连接共享同一 `session_id` 时断线清理按会话粒度可能影响另一连接的后台 Worker（单桌面端单连接不触发）；正常完成轮次后有意保留后台 Worker；应用 lifespan `shutdown()` 路径无专门测试；会话历史内存未裁剪（M2）
 
 ## 未验证 / 限制
 
@@ -55,6 +57,7 @@
 - ManagerAgent 的会话历史保存在内存且未裁剪（无窗口/摘要），重启丢失；按路线图归入 M2 记忆系统处理
 - 任务表为内存存储，保留最近 100 条终态记录；不跨进程持久化
 - 确认弹窗 UI 由桌面端仓库实现，本仓库只验证协议事件
+- 已有 caveats：极端情况下 terminate/kill 均失败时进程可能残留且暂无告警日志；多 WS 连接共享同一 `session_id` 时断线清理按会话粒度（单窗口场景不触发）；正常 `done` 后后台 Worker 会保留，需用户 `cancel`/断线/服务关闭才终止；应用 lifespan `shutdown()` 路径未单独测试
 
 ## 保留的未提交改动
 
