@@ -2,8 +2,8 @@
 
 > 分支：`feat/multi-agent-orchestration`
 > 基线：`main @ c1d11a1`（85 passed）
-> 状态：开发中
-> 结果：待补充 `docs/reports/multi-agent-orchestration.md`
+> 状态：验收通过 / 待合并（PR [#4](https://github.com/PYmili/LittleQ/pull/4)）
+> 结果：[验收报告](../reports/multi-agent-orchestration.md)
 
 ## 1. 目标
 
@@ -108,16 +108,16 @@ Manager / Developer 敏感工具调用
 
 ## 6. 验收标准
 
-- [ ] 五个子 Agent + Manager 编排通过 `FunctionModel` 测试，各自提示词独立存放并注入
-- [ ] Safety Agent 自动审查 confirm/dangerous 工具，拒绝或不可用时绝不执行且不请求确认；用户确认仍是硬门槛
-- [ ] 文件读写、目录、命令行、chrome-devtools MCP 工具具备权限表与测试；命令超时/取消能终止进程树且不泄露敏感环境变量
-- [ ] `analyze_emotion` 更新会话情感状态并发出协议 `emotion` 事件，情感不影响权限判定
-- [ ] 协议 v1 不新增/破坏事件；嵌套工具事件与 `confirm_request` 顺序正确，`call_id` 不冲突
-- [ ] 工厂在 manager 模式构建多 Agent 团队，可用配置关闭 chrome-devtools MCP；无 Key 拒绝启动
-- [ ] 网页端展示 Agent 团队与活动归属，通过 chrome-devtools 实测与截图验收
-- [ ] `uv run ruff check .`、`uv run ruff format --check .`、`uv run pytest -q` 全部通过
-- [ ] 文档（README / AGENTS / tech-selection / prompts / protocol / .env.example）同步
-- [ ] 独立审查无遗留 blocker/major，验收报告完成
+- [x] 五个子 Agent + Manager 编排通过 `FunctionModel` 测试，各自提示词独立存放并注入
+- [x] Safety Agent 自动审查 confirm/dangerous 工具，拒绝或不可用时绝不执行且不请求确认；用户确认仍是硬门槛
+- [x] 文件读写、目录、命令行、chrome-devtools MCP 工具具备权限表与测试；命令超时/取消能终止进程树且不泄露敏感环境变量（审查后补充工作区限制、有界 IO、MCP 降级与引用计数）
+- [x] `analyze_emotion` 更新会话情感状态并发出协议 `emotion` 事件，情感不影响权限判定
+- [x] 协议 v1 不新增/破坏事件；嵌套工具事件与 `confirm_request` 顺序正确，`call_id` 不冲突
+- [x] 工厂在 manager 模式构建多 Agent 团队，可用配置关闭 chrome-devtools MCP；无 Key 拒绝启动
+- [x] 网页端展示 Agent 团队与活动归属，通过 chrome-devtools 实测与截图验收
+- [x] `ruff check .`、`ruff format --check .`、`pytest -q`（211 passed）全部通过（因用户服务占用 `littleq.exe`，使用 `.venv` 直接执行，未杀用户进程）
+- [x] 文档（README / AGENTS / tech-selection / prompts / protocol / .env.example）同步
+- [x] 独立审查无遗留 blocker/major，验收报告完成
 
 ## 7. 风险与回滚
 
