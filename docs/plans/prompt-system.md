@@ -2,7 +2,7 @@
 
 > 分支：`feat/prompt-system`
 > 基线：`main @ cf31bf5`
-> 状态：验收通过（待合并）
+> 状态：已合并（PR [#2](https://github.com/PYmili/LittleQ/pull/2)，merge commit `7f875bb`）
 > 结果：[验收报告](../reports/prompt-system.md)
 
 ## 1. 目标

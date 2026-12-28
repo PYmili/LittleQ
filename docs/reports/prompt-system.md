@@ -42,6 +42,13 @@
 - 同一审查代理复核（`0c0744c` 后）：**无剩余 blocker / major**，确认上述 minor/nit 修复到位；指出文档中 `clear_prompt_cache()` 热更新口径不准确（已改为需重启或在重建 `ManagerAgent` 前清缓存）与报告文件计数（已修正）两处非阻断问题，均已处理
 - 接受未改的 nit：`identity.md`/`emotion.md`/`manager.md` 与 `safety.md` 之间有少量安全表述复述，属于有意的层级强调，保留。
 
+## 合并与门禁
+
+- PR：[PYmili/LittleQ#2](https://github.com/PYmili/LittleQ/pull/2)（`feat/prompt-system` → `main`）已合并
+- 平台门禁：仓库未配置 CI；无平台 review/test 门禁
+- merge commit：`7f875bb`；合并后本地与远程功能分支已删除
+- 计划/报告状态：已合并
+
 ## 未验证 / 限制
 
 - 提示词对新模型实际行为的影响取决于所选模型与温度等参数，未使用真实云端模型做在线对比评估
