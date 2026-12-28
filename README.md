@@ -67,6 +67,17 @@ curl http://127.0.0.1:8765/health
 
 WebSocket 地址：`ws://127.0.0.1:8765/ws?token=<token>`，消息格式见 [docs/protocol.md](docs/protocol.md)。
 
+### 网页端
+
+启动后端后，用浏览器打开 <http://127.0.0.1:8765/>（会跳转到 `/ui/`）即可查看网页端，用于查看效果与简单对话：
+
+- 页面会自动从地址栏 `?token=<token>` 读取 token；也可以在页面顶部的连接设置里手动填写（`sessionStorage` 记忆）
+- 支持状态/情感展示、流式对话、取消、工具调用时间线与确认弹窗（批准/拒绝）
+- 纯原生 HTML/CSS/JS，无构建步骤与外部依赖；仅监听本机回环，token 仍由 WebSocket 校验
+- 调试可用 `?ws=ws://127.0.0.1:<port>/ws` 覆盖 WebSocket 地址
+
+示例：<http://127.0.0.1:8765/ui/?token=启动时输出的token>
+
 ### 启用 Manager Agent（本机 CLI Worker）
 
 小Q 作为 Manager，把具体任务派发给本机已安装的 Agent CLI（当前接入 `claude`，通过 `claude -p` 非交互模式在独立子进程中运行）。Manager 自己只负责理解需求、拆解、派发、等待与汇总结果。
@@ -115,6 +126,7 @@ uv run ruff format --check .
 │   │   └── ws.py             # /ws WebSocket 处理
 │   ├── agent/                # Agent 接口、占位实现、ManagerAgent（pydantic-ai）与工厂
 │   ├── prompts/              # 小Q 人设与系统提示词（identity/emotion/manager/style/safety.md）及加载器
+│   ├── web/                  # 轻量网页端（index.html / styles.css / app.js，由 /ui 静态托管）
 │   ├── workers/              # 本机 CLI Worker 规格、进程任务管理与默认 claude Worker
 │   ├── logging_setup.py      # 日志配置与 token 脱敏过滤器
 │   ├── tools/                # 工具注册表与权限等级
