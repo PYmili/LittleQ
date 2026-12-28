@@ -2,7 +2,7 @@
 
 > 分支：`feat/memory-system`
 > 基线：`main @ 8299b6f`
-> 状态：验收通过，待合并
+> 状态：已合并（PR [#8](https://github.com/PYmili/LittleQ/pull/8)，merge commit `ec94799`）
 > 结果：[验收报告](../reports/memory-system.md)
 
 ## 1. 目标

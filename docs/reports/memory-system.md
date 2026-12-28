@@ -1,7 +1,7 @@
 # 记忆系统（Memory Agent + SQLite + 管理界面）验收报告
 
 - 日期：2026-12-28
-- 分支：`feat/memory-system`（基线 `main @ 8299b6f`，提交 `b956575`、`9a6f394`、`574f0ff`、`af78ab6`、`0ef0083`、`04797f4`；状态：验收通过，待合并，PR [#8](https://github.com/PYmili/LittleQ/pull/8)）
+- 分支：`feat/memory-system`（基线 `main @ 8299b6f`，提交 `b956575`、`9a6f394`、`574f0ff`、`af78ab6`、`0ef0083`、`04797f4`、`32dd7bb`；状态：已合并，PR [#8](https://github.com/PYmili/LittleQ/pull/8)，merge commit `ec94799`）
 - 开发计划：[memory-system.md](../plans/memory-system.md)
 
 ## 交付内容
