@@ -11,7 +11,6 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 
 from littleq.agent.factory import create_agent
 from littleq.agent.manager import ManagerAgent, _summarize_tool_result
-from littleq.agent.service import PlaceholderAgent
 from littleq.config import Settings
 from littleq.protocol import Token, ToolCall, ToolResult
 from littleq.server.app import create_app
@@ -204,22 +203,21 @@ def test_manager_agent_streams_plain_text_and_keeps_history(workdir):
     assert second[-1].type == "done"
 
 
-def test_factory_selects_agent_by_mode(settings):
-    assert isinstance(create_agent(settings), PlaceholderAgent)
-
+def test_factory_always_creates_manager_agent(settings):
     manager_settings = Settings(
         _env_file=None,
-        agent_mode="manager",
         ai_api_key="sk-test",
         data_dir=settings.data_dir,
     )
     assert isinstance(create_agent(manager_settings), ManagerAgent)
 
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="LITTLEQ_AI_API_KEY"):
+        create_agent(Settings(_env_file=None, data_dir=settings.data_dir))
+
+    with pytest.raises(ValueError, match="LITTLEQ_AI_API_KEY"):
         create_agent(
             Settings(
                 _env_file=None,
-                agent_mode="manager",
                 ai_api_key="your-api-key",
                 data_dir=settings.data_dir,
             )

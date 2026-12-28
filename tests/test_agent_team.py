@@ -659,7 +659,6 @@ def test_should_reject_safety_review_tool_when_agent_unavailable():
 def test_should_wire_team_and_chrome_flag_in_factory(settings):
     with_chrome = Settings(
         _env_file=None,
-        agent_mode="manager",
         ai_api_key="sk-test",
         data_dir=settings.data_dir,
         chrome_devtools_mcp_enabled=False,

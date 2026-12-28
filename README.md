@@ -22,7 +22,7 @@ LittleQ 是一个可语音唤醒、能调用工具完成任务、拥有长期记
 
 - [x] 项目初始化：uv 环境、FastAPI 应用、`/health`
 - [x] WebSocket 通信协议 v1：token 鉴权、ping/pong、chat 事件流、cancel、确认流
-- [x] 模块骨架：Agent 接口与占位实现、工具权限注册表、情感状态、SQLite 消息存储
+- [x] 模块骨架：Agent 接口与服务协议、工具权限注册表、情感状态、SQLite 消息存储
 - [x] M1 Agent 内核（核心）：pydantic-ai Manager Agent、本机 CLI Worker 编排（派发/查询/等待/取消）、`delegate_task` 确认后执行
 - [x] 多 Agent 团队：Manager 调度 Emotion / Identity / Safety / Plan / Developer 子 Agent，Safety 审查 + 用户确认双重门槛
 - [x] 基础工具：Developer Agent 的文件读写/目录、命令行与 chrome-devtools MCP（按权限分类并集成确认流）
@@ -30,7 +30,7 @@ LittleQ 是一个可语音唤醒、能调用工具完成任务、拥有长期记
 - [ ] M3 语音管线：唤醒词 → VAD → ASR → TTS
 - [ ] M4 情感层与主动触发
 
-> 默认 `LITTLEQ_AGENT_MODE=placeholder` 使用占位回复；配置真实模型 Key 并设为 `manager` 后启用 Manager Agent。
+> 小Q 始终以 Manager Agent 作为大脑运行：启动前需在 `.env` 配置真实模型 `LITTLEQ_AI_API_KEY`；具体使用哪个子 Agent 由 Manager 根据需求自主调度，没有手动模式开关。
 
 ## 快速开始
 
@@ -45,7 +45,7 @@ LittleQ 是一个可语音唤醒、能调用工具完成任务、拥有长期记
 # 安装依赖并创建 .venv
 uv sync
 
-# 可选：复制环境变量模板并按需修改
+# 复制环境变量模板并填写真实的 LITTLEQ_AI_API_KEY（Manager Agent 必需）
 cp .env.example .env
 
 # 启动服务（默认 127.0.0.1:8765）
@@ -80,9 +80,9 @@ WebSocket 地址：`ws://127.0.0.1:8765/ws?token=<token>`，消息格式见 [doc
 
 示例：<http://127.0.0.1:8765/ui/?token=启动时输出的token>
 
-### 启用 Manager Agent（多 Agent 团队 + 本机 CLI Worker）
+### Manager Agent（始终作为大脑运行）
 
-小Q 作为 Manager 总指挥官，按需调度专职子 Agent，并把复杂本机任务交给已安装的 Agent CLI（当前接入 `claude`，通过 `claude -p` 非交互模式在独立子进程中运行）。Manager 自己只负责理解需求、拆解、派发、等待与汇总结果。
+小Q 始终作为 Manager 总指挥官运行，按需调度专职子 Agent，并把复杂本机任务交给已安装的 Agent CLI（当前接入 `claude`，通过 `claude -p` 非交互模式在独立子进程中运行）。Manager 自己负责理解需求、拆解、派发、等待与汇总结果；使用哪个子 Agent 由 Manager 决定，不存在手动 Agent Mode。
 
 Agent 团队：
 
@@ -119,13 +119,12 @@ Developer Agent 工具与 MCP：
 | `run_command` | dangerous | 命令执行需 Safety 审查 + 用户确认；流式有界输出、限时、剔除 `LITTLEQ_*` 与 GitHub token、超时终止进程树 |
 | chrome-devtools MCP | 按工具分类 | 只读工具（列表/快照/截图/控制台/网络等）safe；交互工具 confirm；`evaluate_script`、`upload_file` dangerous；未知工具默认 confirm |
 
-启用步骤：
+启动配置：
 
 1. 在 `.env` 中配置真实模型（OpenAI 兼容接口）：`LITTLEQ_AI_API_KEY`、`LITTLEQ_AI_BASE_URL`、`LITTLEQ_AI_MODEL`
-2. 设置 `LITTLEQ_AGENT_MODE=manager`
-3. 确认本机 `claude` CLI 已在 PATH 中（通过 `claude --help` 验证；需为支持 `--permission-prompts` 与 `--max-budget-usd` 的较新版本，本机 v2.1.354 已确认支持）
-4. 如需浏览器工具，确认 `npx` 可用（默认启动 `chrome-devtools-mcp@latest`，headless + isolated）；可用 `LITTLEQ_CHROME_DEVTOOLS_MCP_ENABLED=false` 关闭
-5. 重新启动 `uv run littleq`
+2. 确认本机 `claude` CLI 已在 PATH 中（通过 `claude --help` 验证；需为支持 `--permission-prompts` 与 `--max-budget-usd` 的较新版本，本机 v2.1.354 已确认支持）
+3. 如需浏览器工具，确认 `npx` 可用（默认启动 `chrome-devtools-mcp@latest`，headless + isolated）；可用 `LITTLEQ_CHROME_DEVTOOLS_MCP_ENABLED=false` 关闭
+4. 启动 `uv run littleq`（缺少有效 `LITTLEQ_AI_API_KEY` 会直接报错退出）
 
 > Worker 默认以 `--permission-mode acceptEdits`、`--permission-prompts none`、`--max-budget-usd 5`、`--no-session-persistence` 运行（权限模式与预算分别由 `LITTLEQ_CLAUDE_PERMISSION_MODE`、`LITTLEQ_CLAUDE_MAX_BUDGET_USD` 配置）。`acceptEdits` 会自动批准文件编辑，需要额外授权的工具（如部分命令）会被自动拒绝而不会阻塞；如确需放开可在确认风险后改为 `bypassPermissions`。任务文本经 stdin 传入 Worker，子进程环境会剔除 `LITTLEQ_*` 与 GitHub token；工作目录解析为绝对路径并默认是用户主目录，任务输出只保留尾部 `LITTLEQ_MAX_OUTPUT_CHARS` 个字符。
 >
@@ -186,7 +185,6 @@ uv run ruff format --check .
 | `LITTLEQ_AI_API_KEY` | 空 | 模型 API Key（OpenAI 兼容） |
 | `LITTLEQ_AI_BASE_URL` | `https://api.deepseek.com/v1` | 模型服务地址 |
 | `LITTLEQ_AI_MODEL` | `deepseek-chat` | 模型名称 |
-| `LITTLEQ_AGENT_MODE` | `placeholder` | `placeholder` 占位 / `manager` 启用 Manager Agent |
 | `LITTLEQ_WORKER_TIMEOUT_SECONDS` | `600` | 单个 Worker 任务默认超时（秒） |
 | `LITTLEQ_MAX_WORKER_TASKS` | `4` | 同时运行的 Worker 任务上限 |
 | `LITTLEQ_MAX_OUTPUT_CHARS` | `8000` | Worker 输出尾部保留字符数 |
