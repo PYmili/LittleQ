@@ -14,6 +14,7 @@ class PromptName(StrEnum):
     SAFETY_AGENT = "safety-agent"
     PLAN_AGENT = "plan-agent"
     DEVELOPER_AGENT = "developer-agent"
+    MEMORY_AGENT = "memory-agent"
 
 
 MANAGER_PROMPT_ORDER: tuple[PromptName, ...] = (
@@ -47,6 +48,10 @@ DEVELOPER_AGENT_PROMPT_ORDER: tuple[PromptName, ...] = (
     PromptName.IDENTITY,
     PromptName.DEVELOPER_AGENT,
     PromptName.STYLE,
+    PromptName.SAFETY,
+)
+MEMORY_AGENT_PROMPT_ORDER: tuple[PromptName, ...] = (
+    PromptName.MEMORY_AGENT,
     PromptName.SAFETY,
 )
 
@@ -109,6 +114,11 @@ def build_developer_agent_instructions() -> str:
     return compose_prompt(*DEVELOPER_AGENT_PROMPT_ORDER)
 
 
+@cache
+def build_memory_agent_instructions() -> str:
+    return compose_prompt(*MEMORY_AGENT_PROMPT_ORDER)
+
+
 def clear_prompt_cache() -> None:
     _read_prompt.cache_clear()
     build_manager_instructions.cache_clear()
@@ -116,7 +126,7 @@ def clear_prompt_cache() -> None:
     build_identity_agent_instructions.cache_clear()
     build_safety_agent_instructions.cache_clear()
     build_plan_agent_instructions.cache_clear()
-    build_developer_agent_instructions.cache_clear()
+    build_memory_agent_instructions.cache_clear()
 
 
 __all__ = [
@@ -124,6 +134,7 @@ __all__ = [
     "EMOTION_AGENT_PROMPT_ORDER",
     "IDENTITY_AGENT_PROMPT_ORDER",
     "MANAGER_PROMPT_ORDER",
+    "MEMORY_AGENT_PROMPT_ORDER",
     "PLAN_AGENT_PROMPT_ORDER",
     "SAFETY_AGENT_PROMPT_ORDER",
     "PromptName",
@@ -131,6 +142,7 @@ __all__ = [
     "build_emotion_agent_instructions",
     "build_identity_agent_instructions",
     "build_manager_instructions",
+    "build_memory_agent_instructions",
     "build_plan_agent_instructions",
     "build_safety_agent_instructions",
     "clear_prompt_cache",

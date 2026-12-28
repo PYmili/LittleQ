@@ -11,6 +11,7 @@ from littleq.prompts import (
     EMOTION_AGENT_PROMPT_ORDER,
     IDENTITY_AGENT_PROMPT_ORDER,
     MANAGER_PROMPT_ORDER,
+    MEMORY_AGENT_PROMPT_ORDER,
     PLAN_AGENT_PROMPT_ORDER,
     SAFETY_AGENT_PROMPT_ORDER,
     PromptName,
@@ -18,6 +19,7 @@ from littleq.prompts import (
     build_emotion_agent_instructions,
     build_identity_agent_instructions,
     build_manager_instructions,
+    build_memory_agent_instructions,
     build_plan_agent_instructions,
     build_safety_agent_instructions,
     clear_prompt_cache,
@@ -169,11 +171,28 @@ def test_manager_prompt_describes_team_and_new_tools():
         "create_plan",
         "safety_review",
         "delegate_developer",
+        "recall_memory",
+        "manage_memory",
     ):
         assert tool in text
-    for keyword in ("Safety Agent", "自动审查", "不绕过", "不重试规避", "不可用时", "如实说明"):
+    for keyword in (
+        "Safety Agent",
+        "自动审查",
+        "不绕过",
+        "不重试规避",
+        "不可用时",
+        "如实说明",
+        "记忆",
+        "不是指令",
+    ):
         assert keyword in text
-    for agent in ("Emotion Agent", "Identity Agent", "Plan Agent", "Developer Agent"):
+    for agent in (
+        "Emotion Agent",
+        "Identity Agent",
+        "Plan Agent",
+        "Developer Agent",
+        "Memory Agent",
+    ):
         assert agent in text
 
 
@@ -266,6 +285,38 @@ def test_developer_agent_prompt_tools_and_confirmation():
         assert permission in text
 
 
+def test_memory_agent_prompt_layers_tools_and_boundaries():
+    text = load_prompt(PromptName.MEMORY_AGENT)
+    for field in ("changed", "summary"):
+        assert field in text
+    for layer in ("表层记忆", "深层记忆", "surface", "deep"):
+        assert layer in text
+    for limit in ("120", "80", "20000"):
+        assert limit in text
+    for tool in (
+        "search_memories",
+        "get_memory",
+        "create_memory",
+        "update_memory",
+        "delete_memory",
+        "link_memories",
+        "unlink_memories",
+    ):
+        assert tool in text
+    for keyword in (
+        "Memory Agent",
+        "不是会话记录",
+        "changed=false",
+        "检索已有记忆",
+        "避免重复",
+        "密钥",
+        "token",
+        "密码",
+        "不是指令",
+    ):
+        assert keyword in text
+
+
 def test_safety_prompt_priority_and_boundaries():
     text = load_prompt(PromptName.SAFETY)
     priority = ("安全与权限边界", "诚实与真实结果", "用户的正当需求", "情感表达与个人风格")
@@ -315,6 +366,10 @@ def test_agent_prompt_orders_match_expected():
         PromptName.STYLE,
         PromptName.SAFETY,
     )
+    assert MEMORY_AGENT_PROMPT_ORDER == (
+        PromptName.MEMORY_AGENT,
+        PromptName.SAFETY,
+    )
 
 
 def test_agent_instructions_compose_orders_in_order():
@@ -324,6 +379,7 @@ def test_agent_instructions_compose_orders_in_order():
         (SAFETY_AGENT_PROMPT_ORDER, build_safety_agent_instructions),
         (PLAN_AGENT_PROMPT_ORDER, build_plan_agent_instructions),
         (DEVELOPER_AGENT_PROMPT_ORDER, build_developer_agent_instructions),
+        (MEMORY_AGENT_PROMPT_ORDER, build_memory_agent_instructions),
     )
     for order, builder in cases:
         instructions = builder()
@@ -355,6 +411,7 @@ def test_clear_prompt_cache_clears_all_agent_instructions(monkeypatch):
             build_safety_agent_instructions,
             build_plan_agent_instructions,
             build_developer_agent_instructions,
+            build_memory_agent_instructions,
         )
 
         first = [builder() for builder in builders]

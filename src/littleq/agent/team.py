@@ -7,10 +7,12 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent
 
+from littleq.memory.agent import MemoryDeps, MemoryUpdateResult, register_memory_tools
 from littleq.prompts import (
     build_developer_agent_instructions,
     build_emotion_agent_instructions,
     build_identity_agent_instructions,
+    build_memory_agent_instructions,
     build_plan_agent_instructions,
     build_safety_agent_instructions,
 )
@@ -67,6 +69,7 @@ class TeamModels:
     safety: Any
     plan: Any
     developer: Any
+    memory: Any
 
 
 @dataclass
@@ -76,6 +79,7 @@ class AgentTeam:
     safety: Agent
     plan: Agent
     developer: Agent
+    memory: Agent
     chrome_devtools_enabled: bool = False
 
 
@@ -114,6 +118,7 @@ def build_agent_team(
         safety=model,
         plan=model,
         developer=model,
+        memory=model,
     )
     emotion = Agent(
         selected.emotion,
@@ -157,11 +162,20 @@ def build_agent_team(
         toolsets=developer_toolsets,
     )
     register_developer_tools(developer)
+    memory = Agent(
+        selected.memory,
+        deps_type=MemoryDeps,
+        output_type=MemoryUpdateResult,
+        instructions=build_memory_agent_instructions(),
+        name="littleq_memory",
+    )
+    register_memory_tools(memory)
     return AgentTeam(
         emotion=emotion,
         identity=identity,
         safety=safety,
         plan=plan,
         developer=developer,
+        memory=memory,
         chrome_devtools_enabled=bool(developer_toolsets),
     )

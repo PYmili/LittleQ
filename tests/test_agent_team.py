@@ -107,6 +107,7 @@ def _team(
     identity: FunctionModel | None = None,
     plan: FunctionModel | None = None,
     developer: FunctionModel | None = None,
+    memory: FunctionModel | None = None,
 ) -> AgentTeam:
     allowed = _structured_model(
         {"allowed": True, "risk": "low", "reason": "操作已获授权且需要确认", "conditions": []}
@@ -117,6 +118,7 @@ def _team(
         safety=safety or allowed,
         plan=plan or _structured_model(),
         developer=developer or _developer_model(),
+        memory=memory or _structured_model({"changed": False, "summary": "无变化"}),
     )
     return build_agent_team(None, models=models, include_chrome_mcp=False)
 
@@ -617,6 +619,7 @@ def test_should_degrade_mcp_when_chrome_devtools_fails_to_start(workdir):
         safety=allowed,
         plan=_structured_model(),
         developer=_developer_model("read_file", {"path": "hello.txt"}, "读取完成"),
+        memory=_structured_model({"changed": False, "summary": "无变化"}),
     )
     team = build_agent_team(
         None,
