@@ -42,6 +42,7 @@
   const MAX_OUTPUT_CHARS = 480;
   const MAX_ANNOUNCE_CHARS = 500;
   const HEARTBEAT_MS = 25000;
+  const CONNECT_TIMEOUT_MS = 10000;
 
   const $ = (id) => document.getElementById(id);
   const els = {
@@ -87,6 +88,7 @@
     confirmArguments: $("confirm-arguments"),
     confirmReject: $("confirm-reject"),
     confirmApprove: $("confirm-approve"),
+    confirmCancelTurn: $("confirm-cancel-turn"),
     announcer: $("sr-announcer"),
   };
 
@@ -99,13 +101,16 @@
   let manualClose = false;
   let connectErrored = false;
   let pingTimer = null;
+  let connectTimer = null;
 
   let busy = false;
   let cancelPending = false;
   let streamMsg = null;
   let thinkingRow = null;
+  let activeTurn = 0;
 
   const activityEntries = new Map();
+  const allActivityEntries = new Set();
   let activityTotal = 0;
 
   let confirmQueue = [];
@@ -198,6 +203,17 @@
     }
   }
 
+  function stripTokenFromUrl() {
+    try {
+      const url = new URL(window.location.href);
+      if (!url.searchParams.has("token")) return;
+      url.searchParams.delete("token");
+      window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    } catch {
+      /* history API unavailable — keep current address */
+    }
+  }
+
   function iconFromTemplate(templateId) {
     const tpl = document.getElementById(templateId);
     if (!tpl) return document.createElement("span");
@@ -284,7 +300,7 @@
     els.connBadge.dataset.status = status;
     els.connBadgeText.textContent = CONN_LABELS[status] || status;
     if (status === "connecting") {
-      els.connectBtn.textContent = "连接中…";
+      els.connectBtn.textContent = "取消连接";
       els.connectBtn.disabled = false;
     } else if (status === "connected") {
       els.connectBtn.textContent = "断开";
@@ -346,10 +362,23 @@
     socket.addEventListener("close", (event) => {
       if (ws === socket) handleSocketClose(event);
     });
+
+    window.clearTimeout(connectTimer);
+    connectTimer = window.setTimeout(() => {
+      connectTimer = null;
+      if (ws === socket && connStatus === "connecting") {
+        connectErrored = true;
+        try {
+          socket.close();
+        } catch {
+          handleSocketClose({ code: 1006, reason: "connect_timeout" });
+        }
+      }
+    }, CONNECT_TIMEOUT_MS);
   }
 
   function disconnect() {
-    if (!ws || connStatus !== "connected" || manualClose) return;
+    if (!ws || (connStatus !== "connected" && connStatus !== "connecting") || manualClose) return;
     manualClose = true;
     els.connectBtn.textContent = "断开中…";
     try {
@@ -361,6 +390,10 @@
   }
 
   function handleSocketClose(event) {
+    if (connectTimer !== null) {
+      window.clearTimeout(connectTimer);
+      connectTimer = null;
+    }
     ws = null;
     stopHeartbeat();
 
@@ -374,7 +407,11 @@
     setConnStatus("disconnected");
 
     if (busy) {
-      finishTurn({ closeDialog: true });
+      finishTurn({
+        closeDialog: true,
+        pendingText: "连接已断开，未完成",
+        confirmText: "连接已断开，未确认",
+      });
       appendErrorCard({
         author: "连接中断",
         code: "connection",
@@ -445,6 +482,10 @@
 
     switch (msg.type) {
       case "ready":
+        if (connectTimer !== null) {
+          window.clearTimeout(connectTimer);
+          connectTimer = null;
+        }
         wasReady = true;
         setConnStatus("connected");
         hideConnNotice();
@@ -701,7 +742,26 @@
     scrollChatToBottom();
   }
 
+  function finalizeActivityEntry(entry, status, text) {
+    if (!entry || entry.status !== "pending") return;
+    entry.status = status;
+    entry.root.dataset.status = status;
+    replaceIcon(entry.iconSlot, status === "ended" ? "tpl-icon-ended" : "tpl-icon-fail");
+    entry.pendingEl.hidden = false;
+    entry.pendingEl.textContent = text;
+  }
+
+  function finalizePendingActivities(text) {
+    for (const entry of allActivityEntries) {
+      if (entry.status === "pending") finalizeActivityEntry(entry, "ended", text);
+    }
+  }
+
   function finishTurn(options = {}) {
+    const cancelHadFocus = document.activeElement === els.cancelBtn;
+    const pendingText = options.pendingText || "本轮已结束，未完成";
+    const confirmText = options.confirmText || "本轮已结束，未确认";
+
     busy = false;
     cancelPending = false;
     removeThinkingRow();
@@ -712,11 +772,15 @@
       streamMsg = null;
     }
 
-    if (options.closeDialog) closeConfirmForTermination();
+    if (options.closeDialog) closeConfirmForTermination(confirmText);
+    finalizePendingActivities(pendingText);
 
     els.chatLog.setAttribute("aria-live", "polite");
     resetCancelButton();
     updateComposer();
+    if (cancelHadFocus && connStatus === "connected" && !els.confirmDialog.open) {
+      els.messageInput.focus({ preventScroll: true });
+    }
   }
 
   function resetCancelButton() {
@@ -757,11 +821,16 @@
     );
 
     if (isSessionError) {
-      finishTurn({ closeDialog: true });
+      finishTurn({
+        closeDialog: true,
+        pendingText: cancelled ? "本轮已取消，未完成" : "本轮出错，未完成",
+        confirmText: cancelled ? "本轮已取消，未确认" : "本轮出错，未确认",
+      });
     } else {
       if (els.confirmDialog.open || confirmQueue.length > 0) {
-        closeConfirmForTermination();
+        closeConfirmForTermination("本轮已结束，未确认");
       }
+      finalizePendingActivities("本轮已结束，未完成");
       if (!busy) els.chatLog.setAttribute("aria-live", "polite");
     }
   }
@@ -820,6 +889,7 @@
       return;
     }
 
+    activeTurn += 1;
     els.chatLog.setAttribute("aria-live", "off");
     appendUserMessage(text);
     els.messageInput.value = "";
@@ -835,10 +905,10 @@
   }
 
   function cancelTurn() {
-    if (!busy || cancelPending || connStatus !== "connected") return;
+    if (!busy || cancelPending || connStatus !== "connected") return false;
     if (!sendJson({ type: "cancel", session_id: sessionId })) {
       showConnNotice("取消失败：连接已断开。");
-      return;
+      return false;
     }
     cancelPending = true;
     els.cancelBtn.disabled = true;
@@ -846,12 +916,22 @@
     if (label) label.textContent = "取消中…";
     updateComposer();
     announce("正在取消本轮");
+    return true;
   }
 
   /* Activity timeline ----------------------------------------------------- */
 
-  function ensureActivityEntry(callId) {
-    const key = callId || "";
+  function activityKey(callId, turn = activeTurn) {
+    return `${turn}:${callId}`;
+  }
+
+  function getActivityEntry(callId, turn = activeTurn) {
+    if (!callId) return null;
+    return activityEntries.get(activityKey(callId, turn)) || null;
+  }
+
+  function ensureActivityEntry(callId, turn = activeTurn) {
+    const key = callId ? activityKey(callId, turn) : "";
     if (key && activityEntries.has(key)) return activityEntries.get(key);
 
     const root = document.createElement("article");
@@ -918,6 +998,7 @@
 
     const entry = {
       callId,
+      turn,
       root,
       iconSlot,
       nameEl,
@@ -939,6 +1020,7 @@
     };
 
     if (key) activityEntries.set(key, entry);
+    allActivityEntries.add(entry);
     activityTotal += 1;
 
     const stick = isActivityNearBottom();
@@ -1037,20 +1119,28 @@
       }
     }
 
+    announce(
+      `工具 ${entry.nameEl.textContent}${ok ? "执行成功" : "执行失败"}：` +
+        truncateForAnnounce(entry.summaryEl.textContent)
+    );
     if (stick) els.activityList.scrollTop = els.activityList.scrollHeight;
   }
 
   /* Confirmation dialog --------------------------------------------------- */
 
   function handleConfirmRequest(msg) {
-    const callId = normalizeId(msg.call_id);
-    if (!callId) return;
+    const rawCallId = msg.call_id;
+    if (typeof rawCallId !== "string" && typeof rawCallId !== "number") return;
+    const callId = normalizeId(rawCallId);
+    const turn = activeTurn;
 
-    if (
-      (activeConfirm && activeConfirm.callId === callId) ||
-      confirmQueue.some((item) => item.callId === callId)
-    ) {
-      return;
+    if (callId) {
+      const activeSame =
+        activeConfirm && activeConfirm.callId === callId && activeConfirm.turn === turn;
+      const queuedSame = confirmQueue.some(
+        (queued) => queued.callId === callId && queued.turn === turn
+      );
+      if (activeSame || queuedSame) return;
     }
 
     const tool =
@@ -1059,9 +1149,9 @@
       typeof msg.description === "string" && msg.description
         ? msg.description
         : "该操作需要你的确认。";
-    const item = { callId, tool, description, arguments: msg.arguments };
+    const item = { callId, tool, description, arguments: msg.arguments, turn };
 
-    const entry = ensureActivityEntry(callId);
+    const entry = ensureActivityEntry(callId, turn);
     if (!entry.hasCallInfo) {
       entry.nameEl.textContent = tool;
       entry.argsEl.hidden = false;
@@ -1084,7 +1174,7 @@
     const item = confirmQueue.shift();
     activeConfirm = item;
 
-    const entry = activityEntries.get(item.callId);
+    const entry = getActivityEntry(item.callId, item.turn);
     const permission = (entry && entry.permission) || "confirm";
     const info = PERMISSIONS[permission] || PERMISSIONS.confirm;
     els.confirmPermission.className = "perm-badge " + info.cls;
@@ -1094,6 +1184,8 @@
     els.confirmArguments.textContent = formatJson(item.arguments);
     els.confirmApprove.disabled = false;
     els.confirmReject.disabled = false;
+    els.confirmCancelTurn.disabled = false;
+    els.confirmCancelTurn.textContent = "取消本轮";
 
     const focused = document.activeElement;
     dialogOpener =
@@ -1121,6 +1213,7 @@
     const item = activeConfirm;
     els.confirmApprove.disabled = true;
     els.confirmReject.disabled = true;
+    els.confirmCancelTurn.disabled = true;
 
     const sent = sendJson({
       type: "confirm_response",
@@ -1129,7 +1222,7 @@
       approved: Boolean(approved),
     });
 
-    const entry = activityEntries.get(item.callId);
+    const entry = getActivityEntry(item.callId, item.turn);
     if (entry && entry.status === "pending") {
       entry.pendingEl.hidden = false;
       entry.pendingEl.textContent = sent
@@ -1145,15 +1238,15 @@
     announce(approved ? `已批准 ${item.tool}` : `已拒绝 ${item.tool}`);
   }
 
-  function closeConfirmForTermination() {
+  function closeConfirmForTermination(confirmText = "本轮已结束，未确认") {
+    const pending = [];
+    if (activeConfirm) pending.push(activeConfirm);
+    if (confirmQueue.length > 0) pending.push(...confirmQueue);
+    activeConfirm = null;
     confirmQueue = [];
-    if (activeConfirm) {
-      const entry = activityEntries.get(activeConfirm.callId);
-      if (entry && entry.status === "pending") {
-        entry.pendingEl.hidden = false;
-        entry.pendingEl.textContent = "本轮已结束，未确认";
-      }
-      activeConfirm = null;
+    for (const item of pending) {
+      const entry = getActivityEntry(item.callId, item.turn);
+      finalizeActivityEntry(entry, "ended", confirmText);
     }
     if (els.confirmDialog.open) els.confirmDialog.close();
   }
@@ -1161,8 +1254,8 @@
   /* Event wiring ---------------------------------------------------------- */
 
   els.connectBtn.addEventListener("click", () => {
-    if (connStatus === "connected") disconnect();
-    else if (connStatus === "disconnected") connect();
+    if (connStatus === "connected" || connStatus === "connecting") disconnect();
+    else connect();
   });
 
   els.settingsToggle.addEventListener("click", () => {
@@ -1220,10 +1313,20 @@
     }
   });
 
-  els.cancelBtn.addEventListener("click", cancelTurn);
+  els.cancelBtn.addEventListener("click", () => {
+    cancelTurn();
+  });
 
   els.confirmApprove.addEventListener("click", () => resolveConfirm(true));
   els.confirmReject.addEventListener("click", () => resolveConfirm(false));
+  els.confirmCancelTurn.addEventListener("click", () => {
+    if (!cancelTurn()) return;
+    els.confirmApprove.disabled = true;
+    els.confirmReject.disabled = true;
+    els.confirmCancelTurn.disabled = true;
+    els.confirmCancelTurn.textContent = "取消中…";
+    if (els.confirmDialog.open) els.confirmDialog.focus({ preventScroll: true });
+  });
 
   els.confirmDialog.addEventListener("cancel", (event) => {
     event.preventDefault();
@@ -1259,6 +1362,7 @@
 
     els.tokenInput.value = initialToken;
     if (initialToken) writeStoredToken(initialToken);
+    if (urlToken) stripTokenFromUrl();
     els.sessionLabel.textContent = `会话 ${sessionId}`;
     els.wsUrl.textContent = displayWsUrl();
 

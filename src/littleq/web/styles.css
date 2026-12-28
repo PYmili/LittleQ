@@ -9,7 +9,7 @@
   --raised: #212023;
   --border: #26262b;
   --rule: #1f1f23;
-  --control: #4a4a52;
+  --control: #6c6c75;
 
   --text: #f5f4f1;
   --text-strong: #ffffff;
@@ -973,6 +973,10 @@ textarea::placeholder {
   color: var(--negative);
 }
 
+.activity-item[data-status="ended"] .activity-status-icon {
+  color: var(--faint);
+}
+
 .activity-name {
   min-width: 0;
   font-size: 14px;
@@ -1228,6 +1232,14 @@ textarea::placeholder {
   justify-content: flex-end;
   flex-wrap: wrap;
   gap: 10px;
+}
+
+#confirm-cancel-turn {
+  margin-right: auto;
+}
+
+#confirm-dialog:focus {
+  outline: none;
 }
 
 #confirm-reject {

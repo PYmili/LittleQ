@@ -33,6 +33,13 @@ def create_app(settings: Settings | None = None, agent: AgentService | None = No
     app.state.settings = settings
     app.state.agent = agent_service
 
+    @app.middleware("http")
+    async def add_security_headers(request, call_next):
+        response = await call_next(request)
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        return response
+
     @app.get("/")
     async def root() -> RedirectResponse:
         return RedirectResponse(url="/ui/", status_code=307)
