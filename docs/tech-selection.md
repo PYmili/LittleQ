@@ -159,7 +159,7 @@ v1 非目标：多用户、云部署、账号体系、远程访问、移动端�
 |---|---|---|
 | M0 骨架 [已完成] | FastAPI + Uvicorn、WS 握手与 `ready`、`ping`/`pong`、token 校验 `4401`、`GET /health`、配置加载、SQLite 占位、工具权限枚举与情感模型占位、协议 Pydantic 模型 | 正确 token 连接即收到 `ready` 且 `ping` 得 `pong`，错误 token 被 `4401` 关闭，未知 `type` 回 `unsupported_message` 且连接不断 |
 | M1 Agent 内核与权限 [已完成] | ManagerAgent（pydantic-ai）、本机 `claude` CLI Worker 子进程编排（派发/等待/查询/取消/超时）、`delegate_task` 确认流、`cancel` | 一次文本对话流式结束于 `done`，未确认的 `delegate_task` 绝不启动 Worker，`cancel` 能中断挂起或运行中的轮次并回到 `idle` |
-| M1.5 多 Agent 团队与基础工具 [当前] | Emotion / Identity / Safety / Plan / Developer 子 Agent、Safety 审查 + 用户确认双层门槛、Developer 文件/命令工具、chrome-devtools MCP、网页端 Agent 团队面板 | Manager 通过工具调度子 Agent，敏感操作在 Safety 审查与用户确认后才执行，嵌套工具事件按序送达且不破坏协议 v1 |
+| M1.5 多 Agent 团队与基础工具 [已完成] | Emotion / Identity / Safety / Plan / Developer 子 Agent、Safety 审查 + 用户确认双层门槛、Developer 文件/命令工具、chrome-devtools MCP、网页端 Agent 团队面板 | Manager 通过工具调度子 Agent，敏感操作在 Safety 审查与用户确认后才执行，嵌套工具事件按序送达且不破坏协议 v1 |
 | M2 记忆 | 会话持久化、事实/画像/摘要抽取、sqlite-vec 检索与注入、开关控制 | 重启后仍能检索到已存事实并注入下一轮提示词，关闭记忆开关后无注入影响 |
 | M3 语音 | KWS「小Q」、silero-vad、SenseVoice ASR、edge-tts 播放、`asr_partial` / `asr_final` 与状态流转 | 语音说「小Q」唤醒后完成一次任务并语音回放，本机实测唤醒 <300ms、首包音频 <2s 并留档数据 |
 | M4 情感与主动性 | 情感状态机随事件更新并注入提示词；可选主动提醒/空闲问候（可配置关闭） | `emotion` 事件随交互变化并改变回复语气，主动行为可关闭且不影响任何权限判定 |

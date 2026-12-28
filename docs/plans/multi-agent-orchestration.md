@@ -2,7 +2,7 @@
 
 > 分支：`feat/multi-agent-orchestration`
 > 基线：`main @ c1d11a1`（85 passed）
-> 状态：验收通过 / 待合并（PR [#4](https://github.com/PYmili/LittleQ/pull/4)）
+> 状态：已合并（PR [#4](https://github.com/PYmili/LittleQ/pull/4)，merge commit `ec189b2`）
 > 结果：[验收报告](../reports/multi-agent-orchestration.md)
 
 ## 1. 目标

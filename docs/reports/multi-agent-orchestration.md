@@ -1,7 +1,7 @@
 # 多 Agent 编排与基础工具 验收报告
 
 - 日期：2026-12-28
-- 分支：`feat/multi-agent-orchestration`（基线 `main @ c1d11a1`，提交 `c24861f`、`8212893`、`139b533`、`0a01084`、`474df57`，审查修复 `1a8ae5d`、`4ff1e8b`、`48971a9`）
+- 分支：`feat/multi-agent-orchestration`（基线 `main @ c1d11a1`，提交 `c24861f`、`8212893`、`139b533`、`0a01084`、`474df57`，审查修复 `1a8ae5d`、`4ff1e8b`、`48971a9`；状态：已合并，PR [#4](https://github.com/PYmili/LittleQ/pull/4)，merge commit `ec189b2`）
 - 环境：Windows 11；Python 3.12.16（uv 管理）；uv 0.13.6；pydantic-ai-slim 2.84.0；fastmcp-slim 4.2.11；mcp 2.4.1；psutil 7.2.2；预览端口 18765（临时，已停止）
 - 设计规格：[开发计划](../plans/multi-agent-orchestration.md) · [技术选型](../tech-selection.md) · [协议 v1](../protocol.md) · [提示词说明](../prompts.md)
 
