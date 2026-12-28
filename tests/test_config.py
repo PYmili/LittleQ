@@ -29,6 +29,9 @@ def test_settings_defaults(monkeypatch):
     assert settings.auth_token
     assert settings.token == settings.auth_token
     assert settings.data_dir == Path.home() / ".littleq"
+    assert settings.chrome_devtools_mcp_enabled is True
+    assert settings.chrome_devtools_mcp_command == "npx"
+    assert "chrome-devtools-mcp@latest" in settings.chrome_devtools_mcp_args
 
 
 def test_settings_keeps_explicit_token_and_expands_path(monkeypatch):

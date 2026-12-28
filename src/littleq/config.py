@@ -36,6 +36,9 @@ class Settings(BaseSettings):
         "plan",
     ] = "acceptEdits"
     claude_max_budget_usd: float = Field(default=5.0, ge=0)
+    chrome_devtools_mcp_enabled: bool = True
+    chrome_devtools_mcp_command: str = "npx"
+    chrome_devtools_mcp_args: str = "-y chrome-devtools-mcp@latest --headless --isolated"
     log_level: str = "INFO"
 
     @field_validator("host", mode="after")
