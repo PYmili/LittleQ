@@ -20,7 +20,7 @@ from littleq.memory import (
     MemoryValidationError,
     RecallResult,
 )
-from littleq.memory.store import SCHEMA
+from littleq.memory.store import FTS_SCHEMA, SCHEMA
 
 
 @pytest.fixture
@@ -481,26 +481,60 @@ def test_should_persist_across_reopen(workdir: Path):
 
 
 def test_should_backfill_fts_when_opening_legacy_rows_without_index(workdir: Path):
-    db_path = workdir / "legacy.db"
-    conn = sqlite3.connect(db_path)
+    now = "2026-12-28T00:00:00+00:00"
+    for name, precreate_fts in (("legacy.db", False), ("stale-fts.db", True)):
+        db_path = workdir / name
+        conn = sqlite3.connect(db_path)
+        try:
+            conn.executescript(SCHEMA)
+            conn.execute(
+                "INSERT INTO memories (layer, title, content, importance, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                ("surface", "", "用户喜欢拿铁咖啡", 3, now, now),
+            )
+            if precreate_fts:
+                # Simulate a stale existing FTS table/triggers created after the row.
+                conn.executescript(FTS_SCHEMA)
+            conn.commit()
+        finally:
+            conn.close()
+        store = MemoryStore(db_path)
+        try:
+            found = store.search("拿铁咖啡")
+            assert len(found) == 1, name
+            assert found[0].content == "用户喜欢拿铁咖啡"
+            store.create("surface", "新增拿铁咖啡记录")
+            assert len(store.search("拿铁咖啡")) == 2, name
+        finally:
+            store.close()
+
+
+def test_should_reject_link_beyond_max_links(store: MemoryStore):
+    surface = store.create("surface", "表层")
+    now = "2026-12-28T00:00:00+00:00"
+    conn = sqlite3.connect(store.db_path)
     try:
-        conn.executescript(SCHEMA)
-        now = "2026-12-28T00:00:00+00:00"
-        conn.execute(
+        conn.executemany(
             "INSERT INTO memories (layer, title, content, importance, created_at, updated_at) "
             "VALUES (?, ?, ?, ?, ?, ?)",
-            ("surface", "", "用户喜欢拿铁咖啡", 3, now, now),
+            [("deep", f"深层{i}", "内容", 3, now, now) for i in range(MAX_LINKS_PER_MEMORY + 1)],
+        )
+        conn.commit()
+        deep_ids = [
+            row[0]
+            for row in conn.execute("SELECT id FROM memories WHERE layer = 'deep' ORDER BY id")
+        ]
+        conn.executemany(
+            "INSERT INTO memory_links (surface_id, deep_id, created_at) VALUES (?, ?, ?)",
+            [(surface.id, deep_id, now) for deep_id in deep_ids[:MAX_LINKS_PER_MEMORY]],
         )
         conn.commit()
     finally:
         conn.close()
-    store = MemoryStore(db_path)
-    try:
-        found = store.search("拿铁咖啡")
-        assert len(found) == 1
-        assert found[0].content == "用户喜欢拿铁咖啡"
-    finally:
-        store.close()
+
+    with pytest.raises(MemoryValidationError, match=str(MAX_LINKS_PER_MEMORY)):
+        store.link(surface.id, deep_ids[MAX_LINKS_PER_MEMORY])
+    assert store.link(surface.id, deep_ids[0]) is False
 
 
 def test_should_reject_out_of_range_ids_offsets_and_excessive_links(store: MemoryStore):

@@ -57,6 +57,11 @@ CREATE TABLE IF NOT EXISTS memory_links (
 
 CREATE INDEX IF NOT EXISTS idx_memory_links_deep
     ON memory_links(deep_id, surface_id);
+
+CREATE TABLE IF NOT EXISTS memory_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 """
 
 FTS_SCHEMA = """
@@ -279,21 +284,17 @@ class MemoryStore:
             conn.close()
 
     def _init_fts(self, conn: sqlite3.Connection) -> None:
-        existed = (
-            conn.execute(
-                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'memories_fts'"
-            ).fetchone()
-            is not None
-        )
         try:
             conn.executescript(FTS_SCHEMA)
         except sqlite3.OperationalError:
             self._fts_available = False
             return
-        if not existed:
-            has_memories = conn.execute("SELECT 1 FROM memories LIMIT 1").fetchone() is not None
-            if has_memories:
-                conn.execute("INSERT INTO memories_fts(memories_fts) VALUES('rebuild')")
+        marker = conn.execute("SELECT value FROM memory_meta WHERE key = 'fts_ready'").fetchone()
+        if marker is None:
+            conn.execute("INSERT INTO memories_fts(memories_fts) VALUES('rebuild')")
+            conn.execute(
+                "INSERT OR REPLACE INTO memory_meta (key, value) VALUES ('fts_ready', '1')"
+            )
         self._fts_available = True
 
     def _check_open(self) -> None:
@@ -469,16 +470,27 @@ class MemoryStore:
         target_id = _validate_memory_id(deep_id)
         with self._write_connection() as conn:
             self._validate_link_layers(conn, source_id, target_id)
+            existing = conn.execute(
+                "SELECT 1 FROM memory_links WHERE surface_id = ? AND deep_id = ?",
+                (source_id, target_id),
+            ).fetchone()
+            if existing is not None:
+                return False
+            count = conn.execute(
+                "SELECT COUNT(*) FROM memory_links WHERE surface_id = ?",
+                (source_id,),
+            ).fetchone()[0]
+            if int(count) >= MAX_LINKS_PER_MEMORY:
+                raise MemoryValidationError(
+                    f"单条表层记忆最多关联 {MAX_LINKS_PER_MEMORY} 条深层记忆"
+                )
             now = _now()
-            cursor = conn.execute(
-                "INSERT OR IGNORE INTO memory_links (surface_id, deep_id, created_at) "
-                "VALUES (?, ?, ?)",
+            conn.execute(
+                "INSERT INTO memory_links (surface_id, deep_id, created_at) VALUES (?, ?, ?)",
                 (source_id, target_id, now),
             )
-            created = cursor.rowcount > 0
-            if created:
-                conn.execute("UPDATE memories SET updated_at = ? WHERE id = ?", (now, source_id))
-            return created
+            conn.execute("UPDATE memories SET updated_at = ? WHERE id = ?", (now, source_id))
+            return True
 
     def unlink(self, surface_id: int, deep_id: int) -> bool:
         self._check_open()
