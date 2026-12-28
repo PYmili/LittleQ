@@ -1,7 +1,7 @@
 # LittleQ 技术选型文档
 
 > 适用仓库：`PYmili/LittleQ`（Python 后端 Agent）
-> 状态：M0 基线 + M1 Manager Agent 核心 · 关键信息核实日期：2026-12-28
+> 状态：M0 基线 + M1 Manager Agent 核心 + 多 Agent 团队与基础工具 · 关键信息核实日期：2026-12-28
 > 标注约定：**已核实** = 第 7 节列出可查来源；**待安装时确认** = 版本或行为需在 `uv sync` / 本机实测后固化；**待实测** = 有目标值但尚无本机数据。
 
 ## 1. 背景与项目边界
@@ -48,10 +48,13 @@ v1 非目标：多用户、云部署、账号体系、远程访问、移动端�
 │         |                                                                  │
 │         v                                                                  │
 │ ManagerAgent  (pydantic-ai Agent: deps + tools + stream events)            │
+│   ├─ AgentTeam      Emotion / Identity / Safety / Plan / Developer         │
+│   │    ├─ Safety    auto-reviews confirm/dangerous tools (fail-closed)     │
+│   │    └─ Developer file tools + run_command + chrome-devtools MCP         │
 │   ├─ WorkerManager  CLI worker subprocess lifecycle (psutil kill tree)     │
 │   │    └─ claude -p --output-format text --permission-mode acceptEdits     │
-│   ├─ Tools          list_workers / delegate_task(confirm) / status / wait  │
-│   │                 / cancel_task                                          │
+│   ├─ Tools          workers + analyze_emotion / consult_identity /         │
+│   │                 safety_review / create_plan / delegate_developer       │
 │   ├─ MemoryStore    SQLite WAL + sqlite-vec (facts/profile/summary)        │
 │   ├─ EmotionEngine  mood / energy / affinity state machine -> prompt       │
 │   └─ VoicePipeline  sounddevice -> silero-vad -> KWS -> ASR -> TTS         │
@@ -82,9 +85,10 @@ v1 非目标：多用户、云部署、账号体系、远程访问、移动端�
 | 配置 | pydantic-settings | 2.16.4（Context7 + PyPI 已核实） | `SettingsConfigDict(env_prefix="LITTLEQ_", env_file=".env")`，类型校验，敏感值只走环境变量 |
 | 协议校验 | Pydantic v2 | 2.14.4（PyPI 已核实） | 每个 `type` 一个模型；未知 `type` 回 `error`（`unsupported_message`），不关闭连接 |
 | LLM 接入 | `openai` 官方 Python SDK（由 pydantic-ai 的 `openai` extra 引入；自定义 `base_url` 兼容云端/Ollama/vLLM） | openai 3.76.1（已安装，由 pydantic-ai-slim[openai] 引入） | 一套客户端覆盖云端与本地兼容接口；pydantic-ai 通过 `OpenAICompatibleProvider` 复用 |
-| Agent 循环 | `pydantic-ai`（`pydantic-ai-slim[openai]`）：Agent、RunContext 依赖注入、流式事件、FunctionModel 测试 | pydantic-ai-slim 2.84.0（已安装；Context7 核实 v2 API） | 轻量、类型化工具与参数校验、OpenAI 兼容 provider；协议事件映射、确认流与取消仍在 `ManagerAgent` 自研层精确控制 |
+| Agent 循环 | `pydantic-ai`（`pydantic-ai-slim[openai,mcp]`）：Agent、RunContext 依赖注入、流式事件、MCPToolset、FunctionModel 测试 | pydantic-ai-slim 2.84.0（已安装；Context7 核实 v2 API 与 MCP 客户端）；`[mcp]` 引入 fastmcp-slim 4.2.11 与 mcp 2.4.1（锁文件解析） | 轻量、类型化工具与参数校验、OpenAI 兼容 provider；协议事件映射、确认流与取消仍在 `ManagerAgent` 自研层精确控制 |
+| 多 Agent 团队 | 自研 `AgentTeam`（pydantic-ai Agent + 结构化输出）：Manager 通过工具调度 Emotion / Identity / Safety / Plan / Developer | 与 prompt 系统、协议 v1 对齐 | 职责隔离、可测试（`FunctionModel` 驱动）、Safety 审查与用户确认双层门槛；避免引入额外编排框架 |
 | Worker 编排 | 自研 `WorkerManager` + 本机 CLI 子进程（当前接入 `claude -p` 非交互模式） | psutil 7.2.2（已安装） | 小Q 是 Manager，只负责拆解/派发/等待/取消/汇总；Worker 在独立子进程运行，psutil 负责终止进程树与回收 |
-| 工具系统 | pydantic-ai 工具 + 权限表（safe / confirm / dangerous）+ `call_id` 确认流 | 与 protocol v1 对齐 | 最小权限、可审计；`delegate_task` 必须经用户确认后才会启动 Worker，权限由代码声明，不信任 LLM 自述 |
+| 工具系统 | pydantic-ai 工具 + 权限表（safe / confirm / dangerous）+ `call_id` 确认流 + Developer 文件/命令工具 + chrome-devtools MCP | 与 protocol v1 对齐；chrome-devtools-mcp 通过 `npx` stdio 启动（Context7 核实命令行参数） | 最小权限、可审计；Safety 审查在前、用户确认在后，权限由代码声明，不信任 LLM 自述；MCP 工具按只读/交互/危险分类 |
 | 记忆 | SQLite（WAL）+ sqlite-vec 向量检索 | sqlite-vec 0.1.9（Context7 + PyPI 已核实；规划，M2 加入依赖） | 单文件、零服务；`vec0` 虚表 + KNN（cosine）；事实/画像/摘要同库事务 |
 | 语音输入 | sherpa-onnx（KWS + SenseVoice ASR ONNX）、silero-vad、sounddevice | sherpa-onnx 2.0.4、silero-vad 6.3、sounddevice 0.5.6（PyPI；Tavily 已核实方案现状；规划，M3 加入依赖） | 纯 CPU/ONNX 本地实时；KWS 开放词表可自定义「小Q」；VAD 判断句尾；模型按需下载 |
 | TTS | MVP：edge-tts；后续可选 CosyVoice / GPT-SoVITS | edge-tts 7.4.3（PyPI；Tavily 已核实；规划，M3 加入依赖） | MVP 免本地模型下载（需联网）；edge-tts 为非官方在线接口，抽象 `TTSEngine` 便于替换 |
@@ -107,6 +111,8 @@ v1 非目标：多用户、云部署、账号体系、远程访问、移动端�
 - **编排仍自研**：`WorkerManager`（子进程生命周期、超时、取消、并发上限、输出截断）、工具权限表、`confirm_request` 挂起与 `cancel` 中断、协议事件映射都在本仓库 `agent/manager.py` 与 `workers/manager.py` 中实现，保持对协议事件时序的完全控制。
 - **放弃 LangChain/LangGraph 起步**：重依赖、抽象层让「挂起等待用户确认」「单会话取消」与协议事件精确映射变别扭；当未来出现多 Worker 复杂分支工作流或评测需求时再评估 LangGraph。
 - **放弃纯手写循环**：模型流式事件、工具调用参数增量解析、多轮 tool-return 循环由 pydantic-ai 承担更稳妥，业务侧只保留薄映射层。
+- **多 Agent 采用 pydantic-ai 嵌套 `Agent`**：Manager 的工具直接调用子 Agent（结构化输出用 Pydantic 模型约束），不引入 LangGraph 等额外编排依赖；需要安全审查的动作统一走 `authorize_tool_call` 门禁（Safety 审查 → 用户确认）。嵌套工具事件通过 `ManagerAgent` 事件通道实时映射为协议 v1 事件，`call_id` 加 `<父>:<子>` 前缀。
+- **chrome-devtools MCP 用 `pydantic-ai` 的 `MCPToolset` + FastMCP stdio 传输**：随 `[mcp]` extra 引入轻量客户端，默认通过 `npx -y chrome-devtools-mcp@latest --headless --isolated` 启动，可由 `LITTLEQ_CHROME_DEVTOOLS_MCP_*` 关闭或改命令/参数；启动失败不影响其他工具。
 
 ### 4.3 为什么用 SQLite + sqlite-vec，而不是 Chroma / Qdrant
 
@@ -129,8 +135,8 @@ v1 非目标：多用户、云部署、账号体系、远程访问、移动端�
 |---|---|
 | Python 打包体积与冷启动 | 发行阶段用 PyInstaller `--onedir`；排除 torch/CUDA 等未用模块；KWS/ASR/VAD/TTS 与 sqlite-vec 懒加载；模型不进安装包；无语音模式下后端可独立启动 |
 | 端到端语音延迟 | 见下方延迟预算；音频分帧流式处理，ASR 最终结果一确定立即请求 LLM，回复按句切分流式送 TTS；M3 记录实测分布并校准 |
-| 工具执行安全 | 仅监听回环地址（`LITTLEQ_HOST` 仅允许 `127.0.0.1` / `::1` / `localhost`）；`LITTLEQ_AUTH_TOKEN` 未配置时每次启动随机生成，校验失败以 `4401` 断开；关闭 `uvicorn.access` 访问日志并用过滤器对所有日志脱敏；`confirm` / `dangerous` 必须经 `confirm_response` 批准；`delegate_task` 未确认不启动 Worker，任务绑定 `session_id`，`cancel`/断线/应用关闭会终止该会话运行中的 Worker 进程树；Worker 子进程剔除 `LITTLEQ_*` 与 GitHub token 环境变量；工具参数经 Pydantic 校验；工作目录解析为绝对路径并展示在确认请求中（暂无目录白名单）；Claude Worker 默认 `--permission-mode acceptEdits`、`--permission-prompts none`、`--max-budget-usd 5`（均可配置）；支持超时；情感状态不参与权限判定 |
-| 云端 LLM 成本 | 聊天历史按窗口裁剪 + 摘要压缩（M2 记忆接入前会话历史暂存内存且未裁剪）；记忆只注入检索到的 top-k；记录 token 用量并设上限；Claude Worker 默认 `--max-budget-usd 5`；`LITTLEQ_AI_BASE_URL` 可切到本地 Ollama 作为离线/省钱备选 |
+| 工具执行安全 | 仅监听回环地址（`LITTLEQ_HOST` 仅允许 `127.0.0.1` / `::1` / `localhost`）；`LITTLEQ_AUTH_TOKEN` 未配置时每次启动随机生成，校验失败以 `4401` 断开；关闭 `uvicorn.access` 访问日志并用过滤器对所有日志脱敏；`confirm` / `dangerous` 必须经 Safety Agent 审查（拒绝或不可用 fail-closed）与 `confirm_response` 批准；`delegate_task` 未确认不启动 Worker，任务绑定 `session_id`，`cancel`/断线/应用关闭会终止该会话运行中的 Worker 进程树；Worker 与 `run_command` 子进程剔除 `LITTLEQ_*` 与 GitHub token 环境变量，命令带超时与进程树终止；Developer 文件工具相对路径以工作区为基准并在确认中展示绝对路径（暂无目录白名单）；工具参数经 Pydantic 校验；chrome-devtools MCP 交互工具默认 confirm、未知工具默认 confirm、`evaluate_script`/`upload_file` 为 dangerous；Claude Worker 默认 `--permission-mode acceptEdits`、`--permission-prompts none`、`--max-budget-usd 5`（均可配置）；情感状态不参与权限与安全判定 |
+| 云端 LLM 成本 | 聊天历史按窗口裁剪 + 摘要压缩（M2 记忆接入前会话历史暂存内存且未裁剪）；子 Agent 仅在 Manager 调用对应工具时发起模型请求，Safety 审查仅针对敏感操作；记忆只注入检索到的 top-k；记录 token 用量并设上限；Claude Worker 默认 `--max-budget-usd 5`；`LITTLEQ_AI_BASE_URL` 可切到本地 Ollama 作为离线/省钱备选 |
 | 模型文件体积与分发 | 模型清单（名称、大小、SHA256）写入配置，首次启用语音时下载到 `LITTLEQ_DATA_DIR/models/`；不提交 git，CI 不下载大模型；缺失时自动退回纯文本模式 |
 | edge-tts 非官方接口可能失效 | 仅作 MVP；定义 `TTSEngine` 接口，失效时降级为本地 CosyVoice/GPT-SoVITS 或仅文本输出 |
 | 语音通道与协议 v1 的空白 | protocol v1 只定义了 `asr_partial` / `asr_final` / `state` 等事件，未定义音频帧。倾向由 Python 侧用 sounddevice 直接采集与播放，协议只传事件与文本（与 v1 现状一致）；若改由 Electron 采集/播放，须先在 `docs/protocol.md` 新增事件并三处同步（待确认） |
@@ -152,7 +158,8 @@ v1 非目标：多用户、云部署、账号体系、远程访问、移动端�
 | 阶段 | 内容 | 验收标准（一句话） |
 |---|---|---|
 | M0 骨架 [已完成] | FastAPI + Uvicorn、WS 握手与 `ready`、`ping`/`pong`、token 校验 `4401`、`GET /health`、配置加载、SQLite 占位、工具权限枚举与情感模型占位、协议 Pydantic 模型 | 正确 token 连接即收到 `ready` 且 `ping` 得 `pong`，错误 token 被 `4401` 关闭，未知 `type` 回 `unsupported_message` 且连接不断 |
-| M1 Agent 内核与权限 [当前] | ManagerAgent（pydantic-ai）、本机 `claude` CLI Worker 子进程编排（派发/等待/查询/取消/超时）、`delegate_task` 确认流、`cancel` | 一次文本对话流式结束于 `done`，未确认的 `delegate_task` 绝不启动 Worker，`cancel` 能中断挂起或运行中的轮次并回到 `idle` |
+| M1 Agent 内核与权限 [已完成] | ManagerAgent（pydantic-ai）、本机 `claude` CLI Worker 子进程编排（派发/等待/查询/取消/超时）、`delegate_task` 确认流、`cancel` | 一次文本对话流式结束于 `done`，未确认的 `delegate_task` 绝不启动 Worker，`cancel` 能中断挂起或运行中的轮次并回到 `idle` |
+| M1.5 多 Agent 团队与基础工具 [当前] | Emotion / Identity / Safety / Plan / Developer 子 Agent、Safety 审查 + 用户确认双层门槛、Developer 文件/命令工具、chrome-devtools MCP、网页端 Agent 团队面板 | Manager 通过工具调度子 Agent，敏感操作在 Safety 审查与用户确认后才执行，嵌套工具事件按序送达且不破坏协议 v1 |
 | M2 记忆 | 会话持久化、事实/画像/摘要抽取、sqlite-vec 检索与注入、开关控制 | 重启后仍能检索到已存事实并注入下一轮提示词，关闭记忆开关后无注入影响 |
 | M3 语音 | KWS「小Q」、silero-vad、SenseVoice ASR、edge-tts 播放、`asr_partial` / `asr_final` 与状态流转 | 语音说「小Q」唤醒后完成一次任务并语音回放，本机实测唤醒 <300ms、首包音频 <2s 并留档数据 |
 | M4 情感与主动性 | 情感状态机随事件更新并注入提示词；可选主动提醒/空闲问候（可配置关闭） | `emotion` 事件随交互变化并改变回复语气，主动行为可关闭且不影响任何权限判定 |
@@ -169,6 +176,10 @@ Context7 查到的库 ID（均已核实对应 API）：
   <https://github.com/openai/openai-python/blob/main/helpers.md>
 - `/asg017/sqlite-vec` — `sqlite_vec.load(db)`、`vec0` 虚表、KNN `match ... and k = 10`、`distance_metric=cosine`。
   <https://github.com/asg017/sqlite-vec/blob/main/site/using/python.md> · <https://github.com/asg017/sqlite-vec/blob/main/site/features/knn.md>
+- `/pydantic/pydantic-ai` — v2 `MCPToolset`（stdio 传输、`process_tool_call` 钩子、`async with agent` 生命周期、`[mcp]` extra）、多 Agent 委托（`Agent.run` 子 Agent、`usage=ctx.usage`、结构化 `output_type`、`FunctionModel` 测试）。
+  <https://github.com/pydantic/pydantic-ai/blob/main/docs/mcp/client.md> · <https://github.com/pydantic/pydantic-ai/blob/main/docs/multi-agent-applications.md> · <https://github.com/pydantic/pydantic-ai/blob/main/docs/testing.md>
+- `/chromedevtools/chrome-devtools-mcp` — 通过 `npx chrome-devtools-mcp@latest` 启动，`--headless`、`--isolated`、`--channel` 等 CLI 参数。
+  <https://github.com/chromedevtools/chrome-devtools-mcp/blob/main/docs/configuration.md>
 
 Tavily 调研（2026-12-28）：
 

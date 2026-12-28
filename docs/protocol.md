@@ -83,4 +83,5 @@ state(thinking) → emotion(...) → [tool_call → (confirm_request → confirm
 
 - 服务端关闭 `uvicorn.access` 访问日志，并通过 `TokenRedactingFilter` 对所有日志中的 token 脱敏（WebSocket 握手行由 `uvicorn.error` 输出，日志中显示为 `token=***`）。
 - 服务端未知 `type`、非法 JSON、二进制帧或字段校验失败时返回 `error`，不关闭连接。
+- 子 Agent（如 Developer Agent）嵌套调用的工具同样以 `tool_call` / `tool_result` / `confirm_request` 事件呈现，`call_id` 形如 `<父工具 call_id>:<子工具 call_id>` 以避免冲突；事件顺序与 `tool_call → confirm_request → tool_result` 语义不变。
 - 新增事件类型需同步更新本文件、Python `littleq.protocol` 与桌面端仓库的协议类型定义。
