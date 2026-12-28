@@ -93,7 +93,7 @@ v1 非目标：多用户、云部署、账号体系、远程访问、移动端�
 | 语音输入 | sherpa-onnx（KWS + SenseVoice ASR ONNX）、silero-vad、sounddevice | sherpa-onnx 2.0.4、silero-vad 6.3、sounddevice 0.5.6（PyPI；Tavily 已核实方案现状；规划，M3 加入依赖） | 纯 CPU/ONNX 本地实时；KWS 开放词表可自定义「小Q」；VAD 判断句尾；模型按需下载 |
 | TTS | MVP：edge-tts；后续可选 CosyVoice / GPT-SoVITS | edge-tts 7.4.3（PyPI；Tavily 已核实；规划，M3 加入依赖） | MVP 免本地模型下载（需联网）；edge-tts 为非官方在线接口，抽象 `TTSEngine` 便于替换 |
 | 情感 | 确定性状态机：`mood`（calm/happy/curious/focused/concerned）、`energy`、`affinity` ∈ [0,1] | 与 protocol v1 的 `emotion` 事件对齐 | 可测试、可解释；注入 system prompt，不参与任何权限或安全判定 |
-| 日志 | stdlib `logging`（stderr + 滚动文件，结构化 kv） | 设计决策 | 零额外依赖，与 Uvicorn 日志衔接；token/密钥脱敏 |
+| 日志 | stdlib `logging`（当前 stderr StreamHandler + 格式化器；`TokenRedactingFilter` 脱敏 token；滚动文件/结构化 kv 为后续规划） | 设计决策 | 零额外依赖，与 Uvicorn 日志衔接；token/密钥脱敏 |
 | 测试与质量 | pytest + httpx、ruff、可选 pyright | pytest 9.2.0、httpx 0.29.0、ruff 0.17.8、pyright 1.1.414（PyPI 已核实；pyright 为可选，当前未安装） | 协议层与 Agent 循环单测；TestClient 做 WS 端到端；ruff 统一格式与 lint |
 | 打包 | PyInstaller（后期，`--onedir`） | pyinstaller 6.22.3（PyPI 已核实；规划，发行期） | 免装 Python；排除 torch/CUDA，模型外置按需下载 |
 

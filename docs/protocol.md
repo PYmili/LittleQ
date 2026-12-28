@@ -12,13 +12,13 @@ ws://127.0.0.1:8765/ws?token=<auth_token>
 - `token` 取自服务端配置 `LITTLEQ_AUTH_TOKEN`；未配置时每次启动随机生成。
 - token 校验失败：服务端接受连接后立即以关闭码 `4401`（reason `unauthorized`）断开。
 - 启动就绪后，服务端向标准输出打印一行 `{"event":"ready","host":...,"port":...,"token":...}`。
-- 校验通过后，服务端立即发送 `ready` 事件。
+- 校验通过后，服务端立即发送 `ready` 事件（注意：WS 的 `ready` 不包含 token，token 只出现在启动 stdout 的 ready JSON 行与 `.env` 配置中）。
 
 ```json
 { "type": "ready", "protocol": 1, "version": "0.1.0" }
 ```
 
-健康检查：`GET /health` → `{"status":"ok","version":"0.1.0"}`。
+健康检查：`GET /health` → `{"status":"ok","version":"0.1.0"}`。HTTP/CLI/配置接口详见 [interfaces.md](./interfaces.md) §1–§2。
 
 ## 客户端 → 服务端
 
@@ -79,6 +79,45 @@ ws://127.0.0.1:8765/ws?token=<auth_token>
 ```
 state(thinking) → emotion(...) → [tool_call → (confirm_request → confirm_response) → tool_result]* → token* → state(idle) → done
 ```
+
+## 字段约束与消息示例
+
+- 所有消息为 JSON 对象，必填 `type` 为字符串；`session_id`、`call_id` 为字符串；`arguments` 为 JSON 对象，`output` 为任意 JSON 值；`text` 为字符串；字段缺失或类型不符合 `littleq.protocol` 模型时返回 `error(code="invalid_message")`。
+- 服务端事件示例：
+
+```json
+{"type":"state","session_id":"s-1","state":"thinking"}
+{"type":"emotion","session_id":"s-1","mood":"curious","energy":0.62,"affinity":0.58}
+{"type":"token","session_id":"s-1","text":"已经帮你"}
+{"type":"tool_call","session_id":"s-1","call_id":"call-0","name":"analyze_emotion","arguments":{"user_text":"帮我写个文件"},"permission":"safe"}
+{"type":"tool_result","session_id":"s-1","call_id":"call-0","ok":true,"summary":"用户情绪：轻松期待；小Q 情绪更新为 happy","output":{"ok":true,"user_emotion":"轻松期待"}}
+{"type":"tool_call","session_id":"s-1","call_id":"call-0:call-1","name":"write_file","arguments":{"path":"D:/demo/note.txt","content":"hello"},"permission":"confirm"}
+{"type":"confirm_request","session_id":"s-1","call_id":"call-0:call-1","tool":"write_file","description":"写入文件 D:/demo/note.txt（共 5 个字符）","arguments":{"path":"D:/demo/note.txt","content":"hello"}}
+{"type":"tool_result","session_id":"s-1","call_id":"call-0:call-1","ok":true,"summary":"已写入文件 D:/demo/note.txt（5 字节）","output":{"ok":true,"path":"D:/demo/note.txt","bytes_written":5}}
+{"type":"state","session_id":"s-1","state":"idle"}
+{"type":"done","session_id":"s-1","message_id":"9c0b6c5a-..."}
+{"type":"error","session_id":"s-1","code":"internal_error","message":"model request failed"}
+{"type":"error","session_id":"s-1","code":"cancelled","message":"turn cancelled"}
+```
+
+- 典型轮次序列（带确认）：
+
+```text
+C→S chat
+S→C state(thinking)
+S→C tool_call(delegate_developer, safe, call-0)
+S→C tool_call(write_file, confirm, call-0:call-1)
+S→C confirm_request(call_id=call-0:call-1)
+C→S confirm_response(call_id=call-0:call-1, approved=true)
+S→C tool_result(call_id=call-0:call-1, ok=true)
+S→C tool_result(call_id=call-0, ok=true)
+S→C token*
+S→C state(idle)
+S→C done
+```
+
+- 错误终止：`state(idle)` → `error(code="internal_error" | "cancelled")`；`done` 与带 `session_id` 的 `error` 互斥。
+- 消息字段以 `src/littleq/protocol.py` 的 Pydantic 模型为准；新增/修改字段属于协议变更，按 `AGENTS.md` 的四步同步。
 
 ## 约定
 

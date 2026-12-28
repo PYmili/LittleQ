@@ -41,9 +41,15 @@ src/littleq/
 └── voice/              # 语音管线（预留）
 tests/                  # pytest 测试（扁平目录：test_health / test_ws / test_protocol 等）
 docs/
+├── README.md           # 文档中心与阅读路径
+├── architecture.md     # 系统设计（组件、事件流、多 Agent 编排、安全模型）
+├── interfaces.md       # 接口参考（运行时/配置/工具/Worker/MCP/Python API）
+├── development.md      # 开发、测试、浏览器调试与扩展步骤
 ├── tech-selection.md   # 技术选型与路线图
-├── protocol.md         # 与桌面端的通信协议 v1
-└── prompts.md          # 提示词工程说明、文件地图与新增/修改流程
+├── protocol.md         # 与桌面端/网页端的通信协议 v1
+├── prompts.md          # 提示词工程说明、文件地图与新增/修改流程
+├── plans/              # 历史开发计划（交付快照）
+└── reports/            # 历史验收报告与资产
 ```
 
 ## 代码风格指南

@@ -16,7 +16,18 @@ LittleQ 是一个可语音唤醒、能调用工具完成任务、拥有长期记
 | 语音（规划中） | sherpa-onnx（唤醒 / ASR）、silero-vad、edge-tts / CosyVoice |
 | 质量 | pytest、ruff |
 
-完整选型理由、备选方案与路线图见 [docs/tech-selection.md](docs/tech-selection.md)；与桌面端的通信协议见 [docs/protocol.md](docs/protocol.md)。
+文档导航见 [docs/README.md](docs/README.md)。核心阅读：[系统设计](docs/architecture.md) · [接口参考](docs/interfaces.md) · [通信协议 v1](docs/protocol.md) · [提示词系统](docs/prompts.md) · [技术选型与路线图](docs/tech-selection.md) · [开发指南](docs/development.md)。
+
+## 文档
+
+- [docs/README.md](docs/README.md)：文档中心与阅读路径
+- [docs/architecture.md](docs/architecture.md)：系统设计（组件、生命周期、事件流、多 Agent 编排、安全模型、前端架构）
+- [docs/interfaces.md](docs/interfaces.md)：接口参考（HTTP/WS/CLI、配置、工具与权限、Worker/MCP、Python 内部接口）
+- [docs/protocol.md](docs/protocol.md)：与桌面端/网页端的 WebSocket 协议 v1
+- [docs/prompts.md](docs/prompts.md)：提示词工程说明、文件地图与新增流程
+- [docs/development.md](docs/development.md)：开发、测试、浏览器调试与扩展步骤
+- [docs/tech-selection.md](docs/tech-selection.md)：技术选型、备选方案与路线图
+- [docs/plans/](docs/plans/) 与 [docs/reports/](docs/reports/)：历史开发计划与验收报告
 
 ## 当前状态
 
@@ -143,9 +154,15 @@ uv run ruff format --check .
 ```
 .
 ├── docs/
-│   ├── tech-selection.md     # 技术选型文档
-│   ├── protocol.md           # 与桌面端的 WebSocket 协议 v1
-│   └── prompts.md            # 提示词工程说明与文件地图
+│   ├── README.md             # 文档中心与阅读路径
+│   ├── architecture.md       # 系统设计
+│   ├── interfaces.md         # 接口参考（运行时/配置/工具/内部 API）
+│   ├── development.md        # 开发、测试与扩展指南
+│   ├── tech-selection.md     # 技术选型与路线图
+│   ├── protocol.md           # 与桌面端/网页端的 WebSocket 协议 v1
+│   ├── prompts.md            # 提示词工程说明与文件地图
+│   ├── plans/                # 历史开发计划
+│   └── reports/              # 验收报告与截图资产
 ├── src/littleq/
 │   ├── __main__.py           # 启动入口（打印就绪信息 + 启动 uvicorn）
 │   ├── config.py             # pydantic-settings 配置
