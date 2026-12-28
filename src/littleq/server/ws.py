@@ -136,7 +136,9 @@ class Connection:
                     future.set_result(message.approved)
 
     async def _start_chat(self, session_id: str, text: str) -> None:
-        await self._cancel_task(session_id, notify=True)
+        cancelled = await self._cancel_task(session_id, notify=True)
+        if cancelled:
+            await self._close_session_workers(session_id)
         task = asyncio.create_task(self._run_chat(session_id, text))
         self._tasks[session_id] = task
         task.add_done_callback(lambda finished: self._task_done(session_id, finished))
@@ -204,8 +206,17 @@ class Connection:
 
     async def _cancel(self, session_id: str) -> None:
         cancelled = await self._cancel_task(session_id, notify=True)
+        await self._close_session_workers(session_id)
         if not cancelled:
             await self.send(State(session_id=session_id, state=AgentState.IDLE))
+
+    async def _close_session_workers(self, session_id: str) -> None:
+        close_sessions = getattr(self.agent, "close_sessions", None)
+        if callable(close_sessions):
+            try:
+                await close_sessions({session_id})
+            except Exception:
+                logger.exception("failed to close session workers session_id=%s", session_id)
 
 
 def _format_validation(exc: ValidationError) -> str:

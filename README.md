@@ -73,7 +73,7 @@ WebSocket 地址：`ws://127.0.0.1:8765/ws?token=<token>`，消息格式见 [doc
 
 1. 在 `.env` 中配置真实模型（OpenAI 兼容接口）：`LITTLEQ_AI_API_KEY`、`LITTLEQ_AI_BASE_URL`、`LITTLEQ_AI_MODEL`
 2. 设置 `LITTLEQ_AGENT_MODE=manager`
-3. 确认本机 `claude` CLI 已在 PATH 中（可通过 `claude --help` 验证）
+3. 确认本机 `claude` CLI 已在 PATH 中（通过 `claude --help` 验证；需为支持 `--permission-prompts` 与 `--max-budget-usd` 的较新版本，本机 v2.1.354 已确认支持）
 4. 重新启动 `uv run littleq`
 
 Manager 工具与权限：

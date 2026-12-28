@@ -66,7 +66,7 @@ async def terminate_process_tree(proc: asyncio.subprocess.Process) -> None:
             process.terminate()
     await asyncio.to_thread(_wait_and_kill, processes)
     with suppress(Exception):
-        await proc.wait()
+        await asyncio.wait_for(proc.wait(), timeout=TERMINATE_GRACE_SECONDS)
 
 
 def _consume_task_exception(task: asyncio.Task[None]) -> None:

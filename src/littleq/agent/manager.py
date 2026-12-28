@@ -255,6 +255,7 @@ class ManagerAgent:
             )
             yield State(session_id=session_id, state=AgentState.THINKING)
             emitted_text = False
+            completed = False
             try:
                 async with self._agent.run_stream_events(
                     text,
@@ -302,14 +303,16 @@ class ManagerAgent:
                                 if output_text:
                                     emitted_text = True
                                     yield Token(session_id=session_id, text=output_text)
+                completed = True
+                yield State(session_id=session_id, state=AgentState.IDLE)
+                yield Done(session_id=session_id, message_id=str(uuid.uuid4()))
             except asyncio.CancelledError:
-                with suppress(Exception):
-                    await self._worker_manager.cancel_session(session_id)
                 raise
             except Exception as exc:
                 logger.exception("manager agent failed session_id=%s", session_id)
                 yield State(session_id=session_id, state=AgentState.IDLE)
                 yield Error(session_id=session_id, code="internal_error", message=str(exc))
-                return
-            yield State(session_id=session_id, state=AgentState.IDLE)
-            yield Done(session_id=session_id, message_id=str(uuid.uuid4()))
+            finally:
+                if not completed:
+                    with suppress(Exception):
+                        await self._worker_manager.cancel_session(session_id)

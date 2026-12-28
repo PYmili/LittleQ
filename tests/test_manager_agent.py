@@ -414,6 +414,136 @@ def test_ws_cancel_running_worker_terminates_process(workdir, settings):
         assert websocket.receive_json() == {"type": "pong"}
 
 
+def _background_flow_model(worker: str, cwd: str) -> FunctionModel:
+    async def stream_function(messages, info: AgentInfo):
+        returns = _tool_returns(messages)
+        if len(returns) == 0:
+            yield {
+                0: DeltaToolCall(
+                    "delegate_task",
+                    json.dumps({"worker": worker, "task": "sleep", "cwd": cwd}),
+                    tool_call_id="call-delegate",
+                )
+            }
+        elif len(returns) == 1:
+            data = _content_dict(returns[-1].content)
+            assert data["ok"] is True
+            yield {
+                0: DeltaToolCall(
+                    "wait_task",
+                    json.dumps({"task_id": data["task_id"], "timeout_seconds": 0.2}),
+                    tool_call_id="call-wait",
+                )
+            }
+        else:
+            yield "任务仍在后台运行"
+
+    return FunctionModel(stream_function=stream_function)
+
+
+def test_ws_cancel_after_turn_finished_terminates_background_worker(workdir, settings):
+    pid_file = workdir / "worker.pid"
+    manager = WorkerManager([_sleeping_worker(workdir, pid_file)], default_timeout_seconds=30)
+    agent = ManagerAgent(_background_flow_model("fake", str(workdir)), manager)
+    client = TestClient(create_app(settings, agent=agent))
+
+    with client.websocket_connect(f"/ws?token={settings.token}") as websocket:
+        websocket.receive_json()
+        websocket.send_json({"type": "chat", "session_id": "s-1", "text": "后台执行"})
+        while True:
+            event = websocket.receive_json()
+            if event["type"] == "confirm_request":
+                websocket.send_json(
+                    {
+                        "type": "confirm_response",
+                        "session_id": "s-1",
+                        "call_id": event["call_id"],
+                        "approved": True,
+                    }
+                )
+            if event["type"] == "done":
+                break
+        pid = _wait_for_pid(pid_file)
+        assert psutil.pid_exists(pid)
+        assert manager.active_count() == 1
+
+        websocket.send_json({"type": "cancel", "session_id": "s-1"})
+        assert websocket.receive_json() == {
+            "type": "state",
+            "session_id": "s-1",
+            "state": "idle",
+        }
+        assert _wait_pid_dead(pid)
+        assert manager.active_count() == 0
+        websocket.send_json({"type": "ping"})
+        assert websocket.receive_json() == {"type": "pong"}
+
+
+def test_manager_agent_generator_close_cancels_worker(workdir):
+    pid_file = workdir / "worker.pid"
+    manager = WorkerManager([_sleeping_worker(workdir, pid_file)], default_timeout_seconds=30)
+    agent = ManagerAgent(_manager_flow_model("fake", str(workdir)), manager)
+
+    async def approve(call_id, tool, description, arguments):
+        return True
+
+    async def run():
+        gen = agent.chat("s-1", "任务", approve)
+        async for event in gen:
+            if isinstance(event, ToolResult) and event.call_id == "call-delegate":
+                break
+        pid = _wait_for_pid(pid_file)
+        assert psutil.pid_exists(pid)
+        await gen.aclose()
+        for _ in range(100):
+            if not psutil.pid_exists(pid):
+                break
+            await asyncio.sleep(0.05)
+        assert not psutil.pid_exists(pid)
+        assert manager.active_count() == 0
+
+    asyncio.run(run())
+
+
+def test_manager_agent_error_after_delegate_cancels_worker(workdir):
+    pid_file = workdir / "worker.pid"
+    manager = WorkerManager([_sleeping_worker(workdir, pid_file)], default_timeout_seconds=30)
+
+    async def failing_model(messages, info: AgentInfo):
+        returns = _tool_returns(messages)
+        if len(returns) == 0:
+            yield {
+                0: DeltaToolCall(
+                    "delegate_task",
+                    json.dumps({"worker": "fake", "task": "sleep", "cwd": str(workdir)}),
+                    tool_call_id="call-delegate",
+                )
+            }
+        else:
+            await asyncio.sleep(0.4)
+            raise RuntimeError("model exploded")
+
+    agent = ManagerAgent(FunctionModel(stream_function=failing_model), manager)
+
+    async def approve(call_id, tool, description, arguments):
+        return True
+
+    async def run():
+        events = [event async for event in agent.chat("s-1", "任务", approve)]
+        assert events[-2].type == "state" and events[-2].state.value == "idle"
+        assert events[-1].type == "error"
+        assert events[-1].code == "internal_error"
+        pid = _wait_for_pid(pid_file)
+        for _ in range(100):
+            if not psutil.pid_exists(pid):
+                break
+            await asyncio.sleep(0.05)
+        assert not psutil.pid_exists(pid)
+        assert manager.active_count() == 0
+
+    asyncio.run(run())
+
+
 def test_ws_disconnect_cancels_running_worker(workdir, settings):
     pid_file = workdir / "worker.pid"
     manager = WorkerManager([_sleeping_worker(workdir, pid_file)], default_timeout_seconds=30)
