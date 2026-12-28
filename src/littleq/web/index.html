@@ -528,7 +528,7 @@
                 <p class="memory-error-summary-title">请检查以下问题</p>
                 <ul id="memory-error-list" class="memory-error-list"></ul>
               </div>
-              <p id="memory-form-error" class="memory-form-error" role="alert" hidden></p>
+              <p id="memory-form-error" class="memory-form-error" role="alert" tabindex="-1" hidden></p>
 
               <fieldset id="memory-fields" class="memory-fields">
                 <fieldset id="memory-layer-field" class="memory-fieldset">
@@ -570,7 +570,7 @@
 
                 <div class="field">
                   <label for="memory-importance">重要度</label>
-                  <select id="memory-importance" name="importance">
+                  <select id="memory-importance" name="importance" aria-describedby="memory-importance-help">
                     <option value="1">1 · 低</option>
                     <option value="2">2</option>
                     <option value="3" selected>3 · 中</option>
@@ -584,6 +584,7 @@
                   <span class="field-label" id="memory-deep-links-label">关联深层记忆</span>
                   <div id="memory-deep-links" class="memory-check-list" role="group" aria-labelledby="memory-deep-links-label" tabindex="-1"></div>
                   <p id="memory-deep-links-empty" class="field-help" hidden>还没有深层记忆可关联</p>
+                  <button id="memory-deep-links-retry" type="button" class="btn btn-quiet btn-small memory-deep-links-retry" hidden>重试加载深层记忆</button>
                 </div>
 
                 <div id="memory-surface-links-field" class="field" hidden>

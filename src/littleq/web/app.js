@@ -247,6 +247,7 @@
     memoryDeepLinksField: $("memory-deep-links-field"),
     memoryDeepLinks: $("memory-deep-links"),
     memoryDeepLinksEmpty: $("memory-deep-links-empty"),
+    memoryDeepLinksRetry: $("memory-deep-links-retry"),
     memorySurfaceLinksField: $("memory-surface-links-field"),
     memorySurfaceLinks: $("memory-surface-links"),
     memorySurfaceLinksEmpty: $("memory-surface-links-empty"),
@@ -635,7 +636,10 @@
     }
     els.app.dataset.mobileView = next;
     els.app.dataset.mode = next === "memory" ? "memory" : "chat";
-    if (next !== "memory") memory.returnView = next;
+    if (next !== "memory") {
+      memory.returnView = next;
+      memory.linkedLoadingId = null;
+    }
     applyViewState();
     if (next === "memory") {
       setActivityDrawerOpen(false);
@@ -672,6 +676,7 @@
     els.app.dataset.mode = next;
     els.app.dataset.mobileView =
       next === "chat" ? memory.returnView || "chat" : "memory";
+    if (next !== "memory") memory.linkedLoadingId = null;
     applyViewState();
     if (next === "memory") {
       setActivityDrawerOpen(false);
@@ -696,6 +701,10 @@
   async function requestModeChange(mode) {
     const next = mode === "memory" ? "memory" : "chat";
     if ((els.app.dataset.mode === "memory" ? "memory" : "chat") === next) return;
+    if (memory.saving || memory.deleting) {
+      announce("请等待当前保存或删除完成");
+      return;
+    }
     if (next === "chat" && isMemoryDirty()) {
       const ok = await confirmDiscardMemoryEdits();
       if (!ok) return;
@@ -707,6 +716,10 @@
   async function requestMobileView(view, options = {}) {
     const allowed = ["chat", "team", "activity", "memory"];
     const next = allowed.includes(view) ? view : "chat";
+    if (memory.saving || memory.deleting) {
+      announce("请等待当前保存或删除完成");
+      return;
+    }
     const leavingMemory =
       (els.app.dataset.mode === "memory" ? "memory" : "chat") === "memory" &&
       next !== "memory";
@@ -1921,6 +1934,12 @@
     return !memoryAuthBlocked() && Boolean(getMemoryToken());
   }
 
+  function resetMemoryLoadedState() {
+    memory.loaded = false;
+    memory.total = 0;
+    memory.counts = { surface: 0, deep: 0 };
+  }
+
   function localizeMemoryValidationMessage(message) {
     if (!message) return "";
     let text = String(message).trim();
@@ -2075,8 +2094,7 @@
         memory.status = "no-token";
         memory.error = "";
         memory.items = [];
-        memory.loaded = false;
-        memory.total = 0;
+        resetMemoryLoadedState();
         memory.deepItems = [];
         memory.deepStatus = "no-token";
         renderMemoryList();
@@ -2112,8 +2130,7 @@
       memory.status = "no-token";
       memory.error = "";
       memory.items = [];
-      memory.loaded = false;
-      memory.total = 0;
+      resetMemoryLoadedState();
       renderMemoryList();
       renderMemoryControls();
       renderMemoryDetail();
@@ -2185,6 +2202,7 @@
         memory.status = "error";
         memory.error = error.message;
       }
+      resetMemoryLoadedState();
       renderMemoryList();
       renderMemoryControls();
       if (memory.detailMode === "auth" || error.kind === "auth" || error.kind === "no-token") {
@@ -2315,6 +2333,9 @@
   }
 
   function renderMemoryRows() {
+    const active = document.activeElement;
+    const focusedKey =
+      active && els.memoryList.contains(active) ? active.dataset.memoryId || "" : "";
     const fragment = document.createDocumentFragment();
     const selectedKey =
       !memory.creating && memory.selectedId !== null ? String(memory.selectedId) : "";
@@ -2322,6 +2343,20 @@
       fragment.append(buildMemoryRow(item, selectedKey === String(item.id)));
     }
     els.memoryList.replaceChildren(fragment);
+    if (focusedKey) {
+      const rows = Array.from(els.memoryList.querySelectorAll(".memory-row"));
+      let target = rows.find((row) => row.dataset.memoryId === focusedKey);
+      if (!target) target = els.memoryList.querySelector(".memory-row.is-selected");
+      if (!target) target = els.memoryListTitle;
+      if (target && typeof target.focus === "function") {
+        target.focus({ preventScroll: true });
+      }
+    }
+  }
+
+  function revealSelectedMemoryRow() {
+    const row = els.memoryList.querySelector(".memory-row.is-selected");
+    if (row && row.offsetParent !== null) row.scrollIntoView({ block: "nearest" });
   }
 
   function buildMemoryRow(item, selected) {
@@ -2586,7 +2621,11 @@
       ? "未保存的修改已保留；更新 token 后可以继续编辑。"
       : "";
     const actions = [
-      memoryStateButton("打开连接设置", "btn-primary", openSettingsAndFocus),
+      memoryStateButton(
+        "打开连接设置",
+        isMobileLayout() ? "btn-primary" : "btn-outline",
+        openSettingsAndFocus
+      ),
     ];
     if (!noToken) {
       actions.push(memoryStateButton("重试", "btn-outline", refreshMemoryFromServer));
@@ -2709,6 +2748,8 @@
     if (memory.draft.layer !== "surface") return;
     const container = els.memoryDeepLinks;
     const helper = els.memoryDeepLinksEmpty;
+    const retry = els.memoryDeepLinksRetry;
+    if (retry) retry.hidden = true;
     const status = memory.deepStatus;
     if (status === "idle" || status === "loading") {
       container.hidden = true;
@@ -2728,7 +2769,8 @@
       container.hidden = true;
       container.replaceChildren();
       helper.hidden = false;
-      helper.textContent = "深层记忆列表加载失败，点击刷新重试";
+      helper.textContent = "深层记忆列表加载失败。";
+      if (retry) retry.hidden = false;
       return;
     }
     const items = memory.deepItems || [];
@@ -2833,7 +2875,7 @@
       link.href = "#" + (MEMORY_FIELD_IDS[key] || "memory-form");
       link.className = "memory-error-link";
       link.dataset.errorField = key;
-      link.textContent = `${label}：${message}`;
+      link.textContent = message.includes(label) ? message : `${label}：${message}`;
       const li = document.createElement("li");
       li.append(link);
       entries.push(li);
@@ -2981,6 +3023,7 @@
       if (error.kind === "auth" || error.kind === "no-token") {
         memory.status = error.kind === "no-token" ? "no-token" : "auth";
         memory.error = error.message;
+        resetMemoryLoadedState();
         renderMemoryList();
         renderMemoryControls();
         renderMemoryDetail();
@@ -3000,7 +3043,6 @@
       }
       renderMemoryErrorRegion();
       updateMemoryEditorChrome();
-      announce(memory.formError);
     }
   }
 
@@ -3080,6 +3122,7 @@
     memory.baseline = draftSnapshot(memory.draft);
     memory.fieldErrors = {};
     memory.formError = "";
+    memory.linkedLoadingId = null;
     memory.mobilePane = options.pane === "list" ? "list" : "detail";
   }
 
@@ -3136,6 +3179,7 @@
     memory.baseline = draftSnapshot(memory.draft);
     memory.fieldErrors = {};
     memory.formError = "";
+    memory.linkedLoadingId = null;
     memory.mobilePane = "detail";
     setMemorySaveStatus("");
     renderMemoryList();
@@ -3162,11 +3206,13 @@
       memory.formError = "";
     }
     memory.mobilePane = "list";
+    memory.linkedLoadingId = null;
     renderMemoryPane();
     renderMemoryList();
     window.requestAnimationFrame(() => {
       const selectedRow = els.memoryList.querySelector(".memory-row.is-selected");
       let target = selectedRow;
+      if (selectedRow) selectedRow.scrollIntoView({ block: "nearest" });
       if (!target && els.memoryNew && !els.memoryNew.disabled && els.memoryNew.offsetParent !== null) {
         target = els.memoryNew;
       }
@@ -3179,15 +3225,39 @@
 
   async function openLinkedSurface(id, trigger) {
     if (memory.saving || memory.deleting || memory.linkedLoadingId !== null) return;
-    let item = memory.cache.get(String(id)) || null;
+    const requestedId = String(id);
+    const requestSelectedId = memory.selectedId;
+    const requestCreating = memory.creating;
+    const requestMode = els.app.dataset.mode || "chat";
+    const requestPane = memory.mobilePane;
+    const requestToken = getMemoryToken();
+    const isStale = () =>
+      memory.linkedLoadingId !== requestedId ||
+      memory.selectedId !== requestSelectedId ||
+      memory.creating !== requestCreating ||
+      memory.mobilePane !== requestPane ||
+      (els.app.dataset.mode || "chat") !== requestMode ||
+      getMemoryToken() !== requestToken;
+    const releaseTrigger = () => {
+      if (trigger && document.contains(trigger)) {
+        trigger.disabled = false;
+        trigger.removeAttribute("aria-busy");
+      }
+    };
+    let item = memory.cache.get(requestedId) || null;
     if (!item) {
-      memory.linkedLoadingId = String(id);
+      memory.linkedLoadingId = requestedId;
       if (trigger) {
         trigger.disabled = true;
         trigger.setAttribute("aria-busy", "true");
       }
       try {
-        const payload = await apiRequest(`/api/memories/${encodeURIComponent(String(id))}`);
+        const payload = await apiRequest(`/api/memories/${encodeURIComponent(requestedId)}`);
+        if (isStale()) {
+          if (memory.linkedLoadingId === requestedId) memory.linkedLoadingId = null;
+          releaseTrigger();
+          return;
+        }
         item = normalizeMemoryItem(payload);
         if (item.id === "") {
           const invalid = new Error("服务返回了无法解析的记忆数据。");
@@ -3196,17 +3266,18 @@
         }
         memory.cache.set(String(item.id), item);
       } catch (error) {
-        memory.linkedLoadingId = null;
-        if (trigger && document.contains(trigger)) {
-          trigger.disabled = false;
-          trigger.removeAttribute("aria-busy");
-        }
+        const stale = isStale();
+        if (memory.linkedLoadingId === requestedId) memory.linkedLoadingId = null;
+        releaseTrigger();
+        if (stale) return;
         if (error.kind === "auth" || error.kind === "no-token") {
           memory.status = error.kind === "no-token" ? "no-token" : "auth";
           memory.error = error.message;
+          resetMemoryLoadedState();
           renderMemoryList();
           renderMemoryControls();
           renderMemoryDetail();
+          announce(error.message);
           return;
         }
         if (error.kind === "not-found") {
@@ -3215,18 +3286,14 @@
           memory.formError = `无法加载关联的表层记忆：${error.message}`;
         }
         renderMemoryErrorRegion();
-        announce(memory.formError);
         return;
       }
-      memory.linkedLoadingId = null;
+      if (memory.linkedLoadingId === requestedId) memory.linkedLoadingId = null;
     }
     if (isMemoryDirty()) {
       const ok = await confirmDiscardMemoryEdits();
       if (!ok) {
-        if (trigger && document.contains(trigger)) {
-          trigger.disabled = false;
-          trigger.removeAttribute("aria-busy");
-        }
+        releaseTrigger();
         return;
       }
     }
@@ -3274,6 +3341,7 @@
       const state = {
         resolve,
         onConfirm: typeof options.onConfirm === "function" ? options.onConfirm : null,
+        skipOpenerOnSuccess: Boolean(options.skipOpenerOnSuccess),
         busyLabel: options.busyLabel || "处理中…",
         busy: false,
         opener: document.activeElement instanceof HTMLElement ? document.activeElement : null,
@@ -3300,14 +3368,15 @@
     });
   }
 
-  function closeMemoryDialog(result) {
+  function closeMemoryDialog(result, options = {}) {
     const state = memoryDialogState;
     if (!state) return;
     memoryDialogState = null;
     if (els.memoryDialog.open) els.memoryDialog.close();
     state.resolve(Boolean(result));
+    const skipOpener = Boolean(options.skipOpener);
     const focusAfterClose = () => {
-      let target = state.opener;
+      let target = skipOpener ? null : state.opener;
       if (
         !target ||
         !document.contains(target) ||
@@ -3325,6 +3394,9 @@
         }
       }
       if (target && typeof target.focus === "function" && target.offsetParent !== null) {
+        if (typeof target.scrollIntoView === "function") {
+          target.scrollIntoView({ block: "nearest" });
+        }
         target.focus({ preventScroll: true });
       }
     };
@@ -3348,7 +3420,11 @@
     } catch {
       result = false;
     }
-    if (memoryDialogState === state) closeMemoryDialog(Boolean(result));
+    if (memoryDialogState === state) {
+      closeMemoryDialog(Boolean(result), {
+        skipOpener: Boolean(result) && state.skipOpenerOnSuccess,
+      });
+    }
   }
 
   function cancelMemoryDialog() {
@@ -3369,15 +3445,31 @@
       record.layer === "deep" && record.surface_ids.length > 0
         ? `关联的 ${record.surface_ids.length} 条表层记忆会保留，但不再指向它。`
         : "";
-    await showMemoryDialog({
+    let attempted = false;
+    const confirmed = await showMemoryDialog({
       title: `删除这条${layerLabel}？`,
       desc: `将删除${layerLabel}「${name || "未命名"}」。删除后不可恢复。${extra}`,
       confirmLabel: "删除记忆",
       cancelLabel: "取消",
       danger: true,
       busyLabel: "删除中…",
-      onConfirm: () => performDeleteMemory(record),
+      skipOpenerOnSuccess: true,
+      onConfirm: () => {
+        attempted = true;
+        return performDeleteMemory(record);
+      },
     });
+    if (!confirmed && attempted && memory.formError) {
+      window.requestAnimationFrame(() => {
+        if (
+          els.memoryFormError &&
+          !els.memoryFormError.hidden &&
+          !els.memoryForm.hidden
+        ) {
+          els.memoryFormError.focus({ preventScroll: false });
+        }
+      });
+    }
   }
 
   async function performDeleteMemory(record) {
@@ -3396,6 +3488,7 @@
       if (error.kind === "auth" || error.kind === "no-token") {
         memory.status = error.kind === "no-token" ? "no-token" : "auth";
         memory.error = error.message;
+        resetMemoryLoadedState();
         renderMemoryList();
         renderMemoryControls();
         renderMemoryDetail();
@@ -3404,7 +3497,6 @@
       memory.formError = `删除失败：${error.message}`;
       renderMemoryErrorRegion();
       updateMemoryEditorChrome();
-      announce("删除失败");
       return false;
     }
     memory.deleting = false;
@@ -3446,7 +3538,7 @@
     memory.formError = "";
     setMemorySaveStatus("");
     if (nextItem) {
-      applySelectedRecord(nextItem, { pane: "detail" });
+      applySelectedRecord(nextItem, { pane: isMobileLayout() ? "list" : "detail" });
     } else {
       memory.creating = false;
       memory.selected = null;
@@ -3529,26 +3621,22 @@
     const existingIndex = memory.items.findIndex(
       (item) => String(item.id) === String(saved.id)
     );
-    if (existingIndex >= 0) {
-      if (matchesView) {
-        memory.items[existingIndex] = saved;
-      } else {
-        memory.items.splice(existingIndex, 1);
-        memory.total = Math.max(0, memory.total - 1);
-      }
-    } else if (matchesView) {
+    if (existingIndex >= 0) memory.items.splice(existingIndex, 1);
+    if (matchesView) {
       memory.items.unshift(saved);
-      memory.total += 1;
+      if (existingIndex < 0) memory.total += 1;
       if (memory.items.length > 200) memory.items.length = 200;
-      if (created) memory.resetListScroll = true;
+      memory.resetListScroll = true;
+    } else if (existingIndex >= 0) {
+      memory.total = Math.max(0, memory.total - 1);
     }
     syncMemoryLinksAfterSave(saved);
     renderMemoryList();
     renderMemoryDetail();
     renderMemoryPane();
     renderMemoryControls();
+    window.requestAnimationFrame(revealSelectedMemoryRow);
     setMemorySaveStatus(created ? "已创建" : "已保存");
-    announce(created ? "记忆已创建" : "记忆已保存");
     refreshMemoryFromServer();
   }
 
@@ -3804,6 +3892,9 @@
   els.memoryContent.addEventListener("input", handleMemoryContentInput);
   els.memoryImportance.addEventListener("change", handleMemoryImportanceChange);
   els.memoryDeepLinks.addEventListener("change", handleMemoryDeepLinkChange);
+  els.memoryDeepLinksRetry.addEventListener("click", () => {
+    loadDeepMemories({ silent: false });
+  });
   els.memoryReset.addEventListener("click", resetMemoryForm);
   els.memoryDelete.addEventListener("click", () => {
     requestDeleteMemory();

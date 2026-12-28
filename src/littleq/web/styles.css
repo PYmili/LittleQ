@@ -2388,6 +2388,15 @@ dialog.confirm-dialog::backdrop {
   overflow-wrap: anywhere;
 }
 
+.memory-form-error:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.memory-deep-links-retry {
+  align-self: flex-start;
+}
+
 .memory-fields {
   display: flex;
   flex-direction: column;
@@ -2914,6 +2923,11 @@ dialog.memory-dialog {
 
   .memory-check-list {
     max-height: 260px;
+  }
+
+  .memory-deep-links-retry {
+    min-height: 44px;
+    padding: 0 14px;
   }
 
   .memory-check-item {
