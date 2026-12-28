@@ -153,7 +153,7 @@ uv run ruff format --check .
 │   ├── server/
 │   │   ├── app.py            # FastAPI 应用工厂、/health
 │   │   └── ws.py             # /ws WebSocket 处理
-│   ├── agent/                # Agent 接口、占位实现、ManagerAgent 编排、多 Agent 团队（team.py）与工厂
+│   ├── agent/                # Agent 接口与服务协议、ManagerAgent 编排、多 Agent 团队（team.py）与工厂
 │   ├── prompts/              # 小Q 人设与各 Agent 系统提示词（*.md）及加载器
 │   ├── web/                  # 轻量网页端（index.html / styles.css / app.js，由 /ui 静态托管）
 │   ├── workers/              # 本机 CLI Worker 规格、进程任务管理与默认 claude Worker

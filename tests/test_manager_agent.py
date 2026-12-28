@@ -223,6 +223,9 @@ def test_factory_always_creates_manager_agent(settings):
             )
         )
 
+    with pytest.raises(ValueError, match="LITTLEQ_AI_API_KEY"):
+        create_app(Settings(_env_file=None, data_dir=settings.data_dir))
+
 
 def test_manager_agent_list_workers_and_error_tool_results(workdir):
     async def stream_function(messages, info: AgentInfo):

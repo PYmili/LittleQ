@@ -2,8 +2,8 @@
 
 > 分支：`refactor/remove-agent-mode`
 > 基线：`main @ d8f8bdf`（211 passed）
-> 状态：开发中
-> 结果：待补充 `docs/reports/remove-agent-mode.md`
+> 状态：验收通过 / 待合并（PR [#5](https://github.com/PYmili/LittleQ/pull/5)）
+> 结果：[验收报告](../reports/remove-agent-mode.md)
 
 ## 1. 目标
 
@@ -28,12 +28,12 @@
 
 ## 3. 验收标准
 
-- [ ] 代码与文档中不再出现 `LITTLEQ_AGENT_MODE` / `agent_mode` / 运行期 `PlaceholderAgent`
-- [ ] `create_agent(settings)` 始终返回 `ManagerAgent`；缺少有效 Key 抛出 `ValueError`
-- [ ] 默认配置 `create_app` 在无 Key 时明确失败；测试通过注入测试桩覆盖协议/静态页面测试
-- [ ] `.venv/Scripts/python.exe -m pytest -q`、`ruff check`、`ruff format --check` 全部通过
-- [ ] 独立审查无遗留 blocker/major
-- [ ] README / AGENTS / docs/prompts.md / .env.example 同步
+- [x] 代码与文档中不再出现 `LITTLEQ_AGENT_MODE` / `agent_mode` / 运行期 `PlaceholderAgent`
+- [x] `create_agent(settings)` 始终返回 `ManagerAgent`；缺少有效 Key 抛出 `ValueError`
+- [x] 默认配置 `create_app` 在无 Key 时明确失败；测试通过注入测试桩覆盖协议/静态页面测试
+- [x] `.venv/Scripts/python.exe -m pytest -q`、`ruff check`、`ruff format --check` 全部通过
+- [x] 独立审查无遗留 blocker/major
+- [x] README / AGENTS / docs/prompts.md / .env.example 同步
 
 ## 4. 风险与回滚
 
