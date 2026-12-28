@@ -2,7 +2,7 @@
 
 > 分支：`feat/web-ui`
 > 基线：`main @ 8c42dda`
-> 状态：验收通过（待合并）
+> 状态：已合并（PR [#3](https://github.com/PYmili/LittleQ/pull/3)，merge commit `c50f474`）
 > 结果：[验收报告](../reports/web-ui.md)
 
 ## 1. 目标

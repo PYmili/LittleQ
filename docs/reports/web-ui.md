@@ -62,6 +62,13 @@
 - 既有基线：74 passed；新增 `tests/test_web.py` 11 项
 - 压测：不适用（静态页面无吞吐路径；沿用 20 并发 WS 冒烟结论）
 
+## 合并与门禁
+
+- PR：[PYmili/LittleQ#3](https://github.com/PYmili/LittleQ/pull/3)（`feat/web-ui` → `main`）已合并
+- 平台门禁：仓库未配置 CI；无平台 review/test 门禁
+- merge commit：`c50f474`；合并后本地与远程功能分支已删除
+- 计划/报告状态：已合并
+
 ## 未验证 / 限制
 
 - 未使用真实模型在线验证（placeholder 后端覆盖连接与基础对话；manager 确认流由临时假 WS 服务验证）
