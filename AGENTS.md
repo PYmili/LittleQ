@@ -69,7 +69,8 @@ docs/
 - 每个工具必须声明权限等级：`safe`（直接执行）、`confirm`（执行但需提示）、`dangerous`（必须经用户确认）；工具执行层不得绕过权限检查。
 - 多 Agent 团队：Manager 调度 Emotion / Identity / Safety / Plan / Developer 子 Agent；Safety Agent 对其他 Agent 的 confirm/dangerous 操作先行审查，拒绝或审查不可用（fail-closed）时绝不执行、不请求用户确认；即使审查通过，confirm/dangerous 仍必须独立经过用户确认。
 - Manager 的 `delegate_task` 必须先通过确认回调等待用户批准，未确认（或确认通道不可用）绝不启动 Worker 子进程；用户拒绝时返回 `ok=false`，不得绕过确认重试。
-- Developer Agent 工具：`list_directory` / `read_file` 为 safe；`write_file` 为 confirm；`run_command` 为 dangerous（限时、剔除 `LITTLEQ_*` 与 GitHub token、超时终止进程树）；chrome-devtools MCP 按工具名划分权限，未知工具默认 confirm，`evaluate_script` / `upload_file` 为 dangerous。
+- Developer Agent 工具：`list_directory` / `read_file` 为 safe（仅限当前工作区，越界拒绝；有界读取与输出截断）；`write_file` 为 confirm；`run_command` 为 dangerous（流式有界输出、限时、剔除敏感环境变量（大小写不敏感）、超时终止进程树）；chrome-devtools MCP 按工具名划分权限，未知工具默认 confirm，`evaluate_script` / `upload_file` 为 dangerous；MCP 启动/列工具失败时降级隐藏浏览器工具，不影响本地工具。
+- 安全审查 fail-closed：工具执行层在未注入 Safety 审查器（`safety is None`）时拒绝所有 confirm/dangerous 操作；生产工厂始终构建完整团队。`ManagerAgent(team=None)` 为单 Agent 测试/兼容路径，仅保留原有用户确认门槛。
 - 情感状态（`mood` / `energy` / `affinity`）不参与任何权限、确认与安全判断。
 - 本机 CLI Worker 在独立子进程运行（剔除 `LITTLEQ_*` 与 GitHub token 环境变量）；任务绑定 `session_id`，工具只能操作本会话任务；取消/超时/断线/服务关闭时必须终止运行中的进程树并回收。
 - 不把密钥、token 写入日志或提交到仓库。

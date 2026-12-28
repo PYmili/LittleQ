@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import psutil
 from pydantic_ai import Agent
 from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
@@ -27,7 +28,12 @@ from littleq.tools.development import (
 )
 
 
+async def _allow_safety(tool: str, description: str, arguments: dict[str, Any]) -> Any:
+    return SimpleNamespace(allowed=True, reason="")
+
+
 def _deps(workdir: Path, **overrides: Any) -> DeveloperDeps:
+    overrides.setdefault("safety", _allow_safety)
     return DeveloperDeps(session_id="s-1", workspace=str(workdir), **overrides)
 
 
@@ -206,10 +212,18 @@ def test_should_skip_confirmation_when_safety_rejects():
 
 
 def test_should_fail_closed_when_safety_review_raises():
+    async def allow(
+        call_id: str,
+        tool: str,
+        description: str,
+        arguments: dict[str, Any],
+    ) -> bool:
+        return True
+
     async def safety(tool: str, description: str, arguments: dict[str, Any]) -> Any:
         raise RuntimeError("安全代理离线")
 
-    deps = DeveloperDeps(session_id="s", workspace=".", safety=safety)
+    deps = DeveloperDeps(session_id="s", workspace=".", confirm=allow, safety=safety)
     allowed, reason = asyncio.run(
         authorize_tool_call(deps, "c1", "write_file", Permission.CONFIRM, "写入", {})
     )
@@ -217,8 +231,24 @@ def test_should_fail_closed_when_safety_review_raises():
     assert reason == "安全审查不可用，操作已阻止"
 
 
+def test_should_fail_closed_when_safety_reviewer_missing():
+    async def allow(
+        call_id: str,
+        tool: str,
+        description: str,
+        arguments: dict[str, Any],
+    ) -> bool:
+        return True
+
+    deps = DeveloperDeps(session_id="s", workspace=".", confirm=allow)
+    allowed, reason = asyncio.run(
+        authorize_tool_call(deps, "c1", "write_file", Permission.CONFIRM, "写入", {})
+    )
+    assert (allowed, reason) == (False, "安全审查不可用，操作已阻止")
+
+
 def test_should_deny_when_confirm_channel_missing_or_denied():
-    deps = DeveloperDeps(session_id="s", workspace=".")
+    deps = DeveloperDeps(session_id="s", workspace=".", safety=_allow_safety)
     allowed, reason = asyncio.run(
         authorize_tool_call(deps, "c1", "write_file", Permission.CONFIRM, "写入", {})
     )
@@ -232,7 +262,7 @@ def test_should_deny_when_confirm_channel_missing_or_denied():
     ) -> bool:
         return False
 
-    denied = DeveloperDeps(session_id="s", workspace=".", confirm=deny)
+    denied = DeveloperDeps(session_id="s", workspace=".", confirm=deny, safety=_allow_safety)
     allowed, reason = asyncio.run(
         authorize_tool_call(denied, "c1", "write_file", Permission.CONFIRM, "写入", {})
     )
@@ -637,7 +667,17 @@ def test_should_report_failure_when_command_exits_nonzero(workdir):
 
 
 def test_should_terminate_and_fail_when_command_times_out(workdir):
-    script = _script(workdir, "sleep.py", "import time\ntime.sleep(10)\n")
+    pid_file = workdir / "sleep.pid"
+    script = _script(
+        workdir,
+        "sleep.py",
+        (
+            "import os, time\n"
+            "from pathlib import Path\n"
+            f"Path({str(pid_file)!r}).write_text(str(os.getpid()), encoding='utf-8')\n"
+            "time.sleep(10)\n"
+        ),
+    )
 
     async def confirm(
         call_id: str,
@@ -661,6 +701,42 @@ def test_should_terminate_and_fail_when_command_times_out(workdir):
     assert isinstance(events[1], ToolResult)
     assert events[1].ok is False
     assert elapsed < 8
+    assert pid_file.exists()
+    pid = int(pid_file.read_text(encoding="utf-8").strip())
+    assert not psutil.pid_exists(pid)
+
+
+def test_should_reject_read_and_list_outside_workspace(workdir):
+    outside_dir = workdir.parent / f"{workdir.name}-outside"
+    outside_dir.mkdir()
+    outside_file = outside_dir / "secret.txt"
+    outside_file.write_text("top-secret", encoding="utf-8")
+    try:
+        escape, _ = _run_tool(
+            "read_file",
+            _deps(workdir),
+            {"path": f"../{outside_dir.name}/secret.txt"},
+        )
+        assert escape["ok"] is False
+        assert "超出工作区" in str(escape["summary"])
+        assert "top-secret" not in str(escape.get("content", ""))
+
+        absolute, _ = _run_tool("read_file", _deps(workdir), {"path": str(outside_file)})
+        assert absolute["ok"] is False
+        assert "超出工作区" in str(absolute["summary"])
+
+        listing, _ = _run_tool("list_directory", _deps(workdir), {"path": ".."})
+        assert listing["ok"] is False
+        assert "超出工作区" in str(listing["summary"])
+
+        inside = workdir / "inside.txt"
+        inside.write_text("ok", encoding="utf-8")
+        allowed, _ = _run_tool("read_file", _deps(workdir), {"path": str(inside)})
+        assert allowed["ok"] is True
+        assert allowed["content"] == "ok"
+    finally:
+        outside_file.unlink(missing_ok=True)
+        outside_dir.rmdir()
 
 
 def test_should_validate_cwd_before_confirming_command(workdir):

@@ -18,6 +18,7 @@ from littleq.protocol import Mood
 from littleq.tools.development import DeveloperDeps, register_developer_tools
 from littleq.tools.mcp import (
     DEFAULT_CHROME_DEVTOOLS_ARGS,
+    ResilientMCPToolset,
     build_chrome_devtools_toolset,
     make_mcp_process_tool_call,
 )
@@ -78,8 +79,20 @@ class AgentTeam:
     chrome_devtools_enabled: bool = False
 
 
+def _truncate_middle(text: str, limit: int) -> str:
+    if len(text) <= limit:
+        return text
+    head = limit // 2
+    tail = limit - head
+    omitted = len(text) - limit
+    return f"{text[:head]}…[已截断 {omitted} 字符]…{text[-tail:]}"
+
+
 def build_safety_prompt(action: str, description: str, arguments: dict[str, Any]) -> str:
-    args_text = json.dumps(arguments, ensure_ascii=False, default=str)[:MAX_SAFETY_ARGUMENT_CHARS]
+    args_text = _truncate_middle(
+        json.dumps(arguments, ensure_ascii=False, default=str),
+        MAX_SAFETY_ARGUMENT_CHARS,
+    )
     return f"待审查操作：{action}\n说明：{description}\n参数：{args_text}"
 
 
@@ -132,7 +145,7 @@ def build_agent_team(
             init_timeout=chrome_mcp_init_timeout,
         )
         if toolset is not None:
-            developer_toolsets.append(toolset)
+            developer_toolsets.append(ResilientMCPToolset(toolset))
     developer = Agent(
         selected.developer,
         deps_type=DeveloperDeps,

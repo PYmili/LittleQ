@@ -8,6 +8,8 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from pydantic_ai.toolsets.abstract import AbstractToolset, ToolsetTool
+
 from littleq.protocol import Permission
 from littleq.tools.development import (
     DeveloperDeps,
@@ -16,7 +18,7 @@ from littleq.tools.development import (
     emit_tool_result,
     tool_call_id_for,
 )
-from littleq.workers.manager import worker_env
+from littleq.workers.manager import is_sensitive_env_key, worker_env
 
 if TYPE_CHECKING:
     from pydantic_ai import RunContext
@@ -65,6 +67,12 @@ def mcp_tool_permission(name: str) -> Permission:
     return Permission.CONFIRM
 
 
+def _sanitized_env(env: Mapping[str, str] | None) -> dict[str, str]:
+    if env is None:
+        return worker_env()
+    return {key: value for key, value in env.items() if not is_sensitive_env_key(key)}
+
+
 def build_chrome_devtools_toolset(
     *,
     process_tool_call: ProcessToolCallback | None = None,
@@ -93,7 +101,7 @@ def build_chrome_devtools_toolset(
     transport = StdioTransport(
         command=final_command,
         args=final_args,
-        env=dict(env or worker_env()),
+        env=_sanitized_env(env),
     )
     return MCPToolset(
         transport,
@@ -101,6 +109,65 @@ def build_chrome_devtools_toolset(
         process_tool_call=process_tool_call,
         init_timeout=init_timeout,
     )
+
+
+class ResilientMCPToolset(AbstractToolset[Any]):
+    """包装 MCP 工具集：连接或列工具失败时降级为空工具集，不阻断同 Agent 的本地工具。"""
+
+    def __init__(self, inner: MCPToolset) -> None:
+        self._inner = inner
+        self._entered = False
+        self._unavailable = False
+
+    @property
+    def id(self) -> str | None:
+        return self._inner.id
+
+    @property
+    def unavailable(self) -> bool:
+        return self._unavailable
+
+    async def __aenter__(self) -> ResilientMCPToolset:
+        if self._unavailable:
+            return self
+        try:
+            await self._inner.__aenter__()
+        except Exception as exc:
+            self._unavailable = True
+            self._entered = False
+            logger.warning("chrome-devtools MCP 连接失败，浏览器工具已降级：%s", exc)
+            return self
+        self._entered = True
+        return self
+
+    async def __aexit__(self, *args: Any) -> bool | None:
+        if not self._entered:
+            return None
+        self._entered = False
+        try:
+            return await self._inner.__aexit__(*args)
+        except Exception:
+            logger.warning("chrome-devtools MCP 关闭失败", exc_info=True)
+            return None
+
+    async def get_tools(self, ctx: RunContext[Any]) -> dict[str, ToolsetTool[Any]]:
+        if self._unavailable or not self._entered:
+            return {}
+        try:
+            return await self._inner.get_tools(ctx)
+        except Exception as exc:
+            self._unavailable = True
+            logger.warning("chrome-devtools MCP 获取工具失败，浏览器工具已降级：%s", exc)
+            return {}
+
+    async def call_tool(
+        self,
+        name: str,
+        tool_args: dict[str, Any],
+        ctx: RunContext[Any],
+        tool: ToolsetTool[Any],
+    ) -> Any:
+        return await self._inner.call_tool(name, tool_args, ctx, tool)
 
 
 def _preview_result(result: Any, max_chars: int) -> str:
@@ -129,7 +196,10 @@ def make_mcp_process_tool_call() -> ProcessToolCallback:
         call_id = tool_call_id_for(deps, ctx.tool_call_id)
         permission = mcp_tool_permission(name)
         arguments = dict(args or {})
-        await emit_tool_call(deps, call_id, name, arguments, permission)
+        try:
+            await emit_tool_call(deps, call_id, name, arguments, permission)
+        except Exception:
+            logger.warning("failed to emit mcp tool_call tool=%s", name, exc_info=True)
         description = f"调用浏览器工具 {name}"
         allowed, reason = await authorize_tool_call(
             deps,
@@ -140,18 +210,29 @@ def make_mcp_process_tool_call() -> ProcessToolCallback:
             arguments,
         )
         if not allowed:
-            await emit_tool_result(deps, call_id, False, reason)
+            deps.had_failures = True
+            try:
+                await emit_tool_result(deps, call_id, False, reason)
+            except Exception:
+                logger.warning("failed to emit mcp tool_result tool=%s", name, exc_info=True)
             return f"浏览器工具 {name} 未执行：{reason}"
         try:
             result = await call_tool(name, args)
         except Exception as exc:
             logger.warning("chrome-devtools MCP tool failed tool=%s", name, exc_info=True)
+            deps.had_failures = True
             summary = f"浏览器工具 {name} 执行失败：{exc}"
-            await emit_tool_result(deps, call_id, False, summary)
+            try:
+                await emit_tool_result(deps, call_id, False, summary)
+            except Exception:
+                logger.warning("failed to emit mcp tool_result tool=%s", name, exc_info=True)
             return summary
         summary = f"浏览器工具 {name} 执行完成"
         preview = _preview_result(result, deps.max_output_chars)
-        await emit_tool_result(deps, call_id, True, summary, preview)
+        try:
+            await emit_tool_result(deps, call_id, True, summary, preview)
+        except Exception:
+            logger.warning("failed to emit mcp tool_result tool=%s", name, exc_info=True)
         return result
 
     return process_tool_call

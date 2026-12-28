@@ -443,7 +443,7 @@ def _build_agent(model: Any) -> Agent:
         async def review(
             action: str, description: str, arguments: dict[str, Any]
         ) -> SafetyDecision:
-            return await _review_safety(team, action, description, arguments)
+            return await _review_safety(team, action, description, arguments, usage=ctx.usage)
 
         if ctx.deps.wait_tool_call_sent is not None:
             await ctx.deps.wait_tool_call_sent(ctx.tool_call_id)
@@ -462,6 +462,14 @@ def _build_agent(model: Any) -> Agent:
             logger.exception("developer agent failed session_id=%s", ctx.deps.session_id)
             return {"ok": False, "error": str(exc), "summary": f"Developer Agent 执行失败：{exc}"}
         output = str(result.output or "").strip()
+        if developer_deps.had_failures:
+            return {
+                "ok": False,
+                "error": "developer tool call failed or denied",
+                "output": output,
+                "cwd": resolved_cwd,
+                "summary": output[:500] or "Developer Agent 有操作未完成",
+            }
         return {
             "ok": True,
             "output": output,

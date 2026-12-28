@@ -10,7 +10,7 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 
 from littleq.agent.factory import create_agent
 from littleq.agent.manager import ManagerAgent
-from littleq.agent.team import AgentTeam, TeamModels, build_agent_team
+from littleq.agent.team import AgentTeam, TeamModels, build_agent_team, build_safety_prompt
 from littleq.config import Settings
 from littleq.protocol import (
     Emotion,
@@ -480,6 +480,8 @@ def test_should_not_write_file_when_safety_denies_developer_tool(workdir):
     nested = results[0]
     assert nested.ok is False
     assert "安全审查拒绝" in nested.summary
+    assert results[1].ok is False
+    assert "developer tool call failed or denied" == results[1].output["error"]
 
 
 def test_should_fail_closed_when_safety_agent_raises(workdir):
@@ -513,6 +515,7 @@ def test_should_fail_closed_when_safety_agent_raises(workdir):
     nested = results[0]
     assert nested.ok is False
     assert "安全审查不可用" in nested.summary
+    assert results[1].ok is False
     assert events[-1].type == "done"
 
 
@@ -536,6 +539,107 @@ def test_should_report_emotion_failure_without_breaking_turn():
     assert results[0].ok is False
     assert "情感分析失败" in results[0].summary
     assert events[-2].type == "state" and events[-2].state.value == "idle"
+    assert events[-1].type == "done"
+
+
+def test_should_return_safety_review_decision_from_tool():
+    team = _team(
+        safety=_structured_model(
+            {
+                "allowed": False,
+                "risk": "high",
+                "reason": "递归删除根目录超出授权范围",
+                "conditions": ["如确需执行请明确说明影响范围"],
+            }
+        )
+    )
+    manager_model = _manager_model(
+        [("safety_review", {"action": "rm -rf /", "details": "删除系统文件"})],
+        "这个操作不安全，我不会执行",
+    )
+    agent = ManagerAgent(manager_model, WorkerManager([]), team=team)
+
+    async def run():
+        return [event async for event in agent.chat("s-1", "帮我删掉系统", None)]
+
+    events = asyncio.run(run())
+    calls = [event for event in events if isinstance(event, ToolCall)]
+    assert calls[0].name == "safety_review"
+    assert calls[0].permission.value == "safe"
+    results = [event for event in events if isinstance(event, ToolResult)]
+    assert results[0].ok is False
+    assert results[0].output["allowed"] is False
+    assert results[0].output["risk"] == "high"
+    assert "拒绝" in results[0].summary
+    assert "递归删除根目录" in results[0].summary
+    assert events[-1].type == "done"
+
+
+def test_should_mark_developer_failure_when_user_denies_write(workdir):
+    team = _team(
+        developer=_developer_model(
+            "write_file", {"path": "denied.txt", "content": "nope"}, "用户拒绝写入"
+        )
+    )
+    manager_model = _manager_model(
+        [("delegate_developer", {"task": "写文件", "cwd": str(workdir)})],
+        "写入被用户拒绝",
+    )
+    agent = ManagerAgent(manager_model, WorkerManager([]), team=team)
+    confirm_calls = []
+
+    async def deny(call_id, tool, description, arguments):
+        confirm_calls.append(tool)
+        return False
+
+    async def run():
+        return [event async for event in agent.chat("s-1", "写文件", deny)]
+
+    events = asyncio.run(run())
+    assert confirm_calls == ["write_file"]
+    assert not (workdir / "denied.txt").exists()
+    results = [event for event in events if isinstance(event, ToolResult)]
+    assert results[0].ok is False
+    assert results[1].ok is False
+    assert results[1].output["output"] == "用户拒绝写入"
+    assert events[-1].type == "done"
+
+
+def test_should_degrade_mcp_when_chrome_devtools_fails_to_start(workdir):
+    (workdir / "hello.txt").write_text("world", encoding="utf-8")
+    allowed = _structured_model(
+        {"allowed": True, "risk": "low", "reason": "读取工作区文件", "conditions": []}
+    )
+    models = TeamModels(
+        emotion=_structured_model(),
+        identity=_structured_model(),
+        safety=allowed,
+        plan=_structured_model(),
+        developer=_developer_model("read_file", {"path": "hello.txt"}, "读取完成"),
+    )
+    team = build_agent_team(
+        None,
+        models=models,
+        include_chrome_mcp=True,
+        chrome_mcp_command=sys.executable,
+        chrome_mcp_args=("-c", "import sys; sys.exit(1)"),
+        chrome_mcp_init_timeout=2.0,
+    )
+    assert team.chrome_devtools_enabled is True
+    manager_model = _manager_model(
+        [("delegate_developer", {"task": "读 hello.txt", "cwd": str(workdir)})],
+        "已读取",
+    )
+    agent = ManagerAgent(manager_model, WorkerManager([]), team=team)
+
+    async def run():
+        return [event async for event in agent.chat("s-1", "读文件", None)]
+
+    events = asyncio.run(run())
+    results = [event for event in events if isinstance(event, ToolResult)]
+    assert results[0].ok is True
+    assert results[0].output["content"] == "world"
+    assert results[1].ok is True
     assert events[-1].type == "done"
 
 
@@ -600,6 +704,14 @@ def test_should_cancel_ws_turn_when_nested_confirm_pending(workdir, settings):
     assert not (workdir / "cancel.txt").exists()
 
 
+def test_should_keep_tail_of_long_arguments_in_safety_prompt():
+    content = "A" * 2500 + "TAIL_MARKER"
+    prompt = build_safety_prompt("write_file", "写入文件", {"content": content})
+    assert "已截断" in prompt
+    assert "TAIL_MARKER" in prompt
+    assert len(prompt) < 3000
+
+
 def test_should_relay_ws_nested_developer_confirm_flow(workdir, settings):
     team = _team(
         developer=_developer_model("write_file", {"path": "ws-note.txt", "content": "from-ws"})
@@ -615,10 +727,12 @@ def test_should_relay_ws_nested_developer_confirm_flow(workdir, settings):
         websocket.receive_json()
         websocket.send_json({"type": "chat", "session_id": "s-1", "text": "帮我写文件"})
         events = []
+        confirm_call_id = None
         while True:
             event = websocket.receive_json()
             events.append(event)
             if event["type"] == "confirm_request":
+                confirm_call_id = event["call_id"]
                 assert event["tool"] == "write_file"
                 assert event["arguments"]["path"] == str(workdir / "ws-note.txt")
                 websocket.send_json(
@@ -637,6 +751,7 @@ def test_should_relay_ws_nested_developer_confirm_flow(workdir, settings):
     names = [event["name"] for event in tool_calls]
     assert names == ["delegate_developer", "write_file"]
     assert tool_calls[1]["call_id"].startswith(tool_calls[0]["call_id"] + ":")
+    assert confirm_call_id == tool_calls[1]["call_id"]
     confirm_index = next(i for i, e in enumerate(events) if e["type"] == "confirm_request")
     nested_call_index = next(
         i for i, e in enumerate(events) if e["type"] == "tool_call" and e["name"] == "write_file"

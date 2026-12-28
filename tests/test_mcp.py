@@ -62,21 +62,29 @@ CONFIRM_TOOLS = (
 )
 
 
+_DEFAULT = object()
+
+
+async def _allow_safety(tool: str, description: str, arguments: dict[str, Any]) -> Any:
+    return SimpleNamespace(allowed=True, reason="")
+
+
 def _deps(
     workdir: Path,
     *,
     confirm: Any = None,
-    safety: Any = None,
+    safety: Any = _DEFAULT,
     emit: Any = None,
     call_prefix: str = "",
     max_output_chars: int = 8000,
 ) -> DeveloperDeps:
+    actual_safety = _allow_safety if safety is _DEFAULT else safety
     return DeveloperDeps(
         session_id="s-mcp",
         workspace=str(workdir),
         confirm=confirm,
         emit=emit,
-        safety=safety,
+        safety=actual_safety,
         call_prefix=call_prefix,
         max_output_chars=max_output_chars,
     )
@@ -200,6 +208,37 @@ def test_should_wrap_cmd_script_with_cmd_exe_on_windows(workdir):
     assert transport.args[0] == "/c"
     assert Path(transport.args[1]).resolve() == cmd.resolve()
     assert transport.args[2:] == ["--headless"]
+
+
+def test_should_keep_explicit_empty_env_and_strip_sensitive_keys(workdir):
+    empty = build_chrome_devtools_toolset(command=sys.executable, args=("-c", "pass"), env={})
+    assert isinstance(empty, MCPToolset)
+    assert empty.client.transport.env == {}
+    filtered = build_chrome_devtools_toolset(
+        command=sys.executable,
+        args=("-c", "pass"),
+        env={"LITTLEQ_SECRET": "x", "github_token": "y", "KEEP_ME": "1"},
+    )
+    assert isinstance(filtered, MCPToolset)
+    assert filtered.client.transport.env == {"KEEP_ME": "1"}
+
+
+def test_should_fail_closed_when_safety_missing_in_mcp_callback(workdir):
+    events, emit = _collector()
+
+    async def confirm(
+        call_id: str,
+        tool: str,
+        description: str,
+        arguments: dict[str, Any],
+    ) -> bool:
+        return True
+
+    deps = _deps(workdir, confirm=confirm, safety=None, emit=emit)
+    returned, calls = _run_callback(_ctx(deps), "click", {"x": 1})
+    assert calls == []
+    assert "安全审查不可用" in returned
+    assert events[1].ok is False
 
 
 def test_should_execute_safe_mcp_tool_without_authorization(workdir):

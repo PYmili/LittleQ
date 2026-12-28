@@ -48,7 +48,7 @@ ws://127.0.0.1:8765/ws?token=<auth_token>
 | `token` | `session_id`, `text` | 流式回复文本片段 |
 | `tool_call` | `session_id`, `call_id`, `name`, `arguments`, `permission` | 开始调用工具；`permission` 为 `safe` / `confirm` / `dangerous` |
 | `tool_result` | `session_id`, `call_id`, `ok`, `summary`, `output`（可选，无输出时省略） | 工具执行结果 |
-| `confirm_request` | `session_id`, `call_id`, `tool`, `description`, `arguments` | 请求用户确认危险操作 |
+| `confirm_request` | `session_id`, `call_id`, `tool`, `description`, `arguments` | 请求用户确认 `confirm` / `dangerous` 操作 |
 | `done` | `session_id`, `message_id` | 本轮回复正常结束 |
 | `error` | `session_id`（可选，无关联会话时省略）, `code`, `message` | 错误；带 `session_id` 时表示该轮次终止 |
 
@@ -64,7 +64,8 @@ ws://127.0.0.1:8765/ws?token=<auth_token>
 ## 轮次语义
 
 - 同一 `session_id` 同一时刻只处理一轮对话；同一连接上的不同 `session_id` 可并行。
-- 需要用户确认的工具调用会先发送 `tool_call(permission="confirm")`，再发送与 `tool_call.call_id` 相同的 `confirm_request`；收到对应 `confirm_response` 之前该工具保持挂起。期间收到 `cancel` 会中止挂起并走取消终止流程。
+- `permission` 为 `confirm` 或 `dangerous` 的工具调用会先发送 `tool_call`，再发送与 `tool_call.call_id` 相同的 `confirm_request`；收到对应 `confirm_response` 之前该工具保持挂起。期间收到 `cancel` 会中止挂起并走取消终止流程。
+- `confirm_request` 没有内置超时：客户端长时间不响应时该轮次保持等待，直到收到对应的 `confirm_response`、`cancel` 或连接断开。
 - `cancel`、连接断开或服务关闭时，服务端会终止该会话由 Manager 派发的运行中本地 Worker 任务。
 - 正常结束：`state(idle)` → `done`。
 - 失败结束：`state(idle)` → `error(code="internal_error")`。

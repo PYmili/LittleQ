@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -48,6 +49,7 @@ class DeveloperDeps:
     call_prefix: str = ""
     max_output_chars: int = 8000
     command_timeout_seconds: float = DEFAULT_COMMAND_TIMEOUT_SECONDS
+    had_failures: bool = False
 
 
 def tool_call_id_for(deps: DeveloperDeps, raw_call_id: str) -> str:
@@ -62,6 +64,14 @@ def resolve_workspace_path(workspace: str, path: str) -> Path:
     if not candidate.is_absolute():
         candidate = base / candidate
     return candidate.resolve()
+
+
+def resolve_safe_workspace_path(workspace: str, path: str) -> Path:
+    base = Path(workspace).expanduser().resolve()
+    target = resolve_workspace_path(workspace, path)
+    if not target.is_relative_to(base):
+        raise ValueError(f"路径超出工作区：{target}")
+    return target
 
 
 async def emit_tool_call(
@@ -114,16 +124,17 @@ async def authorize_tool_call(
 ) -> tuple[bool, str]:
     if permission == Permission.SAFE:
         return True, ""
-    if deps.safety is not None:
-        try:
-            decision = await deps.safety(tool, description, arguments)
-        except Exception:
-            logger.warning("safety review failed tool=%s", tool, exc_info=True)
-            return False, "安全审查不可用，操作已阻止"
-        if not decision.allowed:
-            return False, f"安全审查拒绝：{decision.reason}"
     if deps.confirm is None:
         return False, "未提供确认通道，操作未执行"
+    if deps.safety is None:
+        return False, "安全审查不可用，操作已阻止"
+    try:
+        decision = await deps.safety(tool, description, arguments)
+    except Exception:
+        logger.warning("safety review failed tool=%s", tool, exc_info=True)
+        return False, "安全审查不可用，操作已阻止"
+    if not decision.allowed:
+        return False, f"安全审查拒绝：{decision.reason}"
     try:
         approved = await deps.confirm(call_id, tool, description, arguments)
     except Exception:
@@ -183,6 +194,8 @@ async def _emit_result(
     call_id: str,
     result: dict[str, object],
 ) -> dict[str, object]:
+    if not bool(result.get("ok")):
+        deps.had_failures = True
     try:
         await emit_tool_result(
             deps,
@@ -196,20 +209,36 @@ async def _emit_result(
     return result
 
 
+DIRECTORY_SCAN_LIMIT = MAX_DIRECTORY_ENTRIES * 5
+
+
 def _directory_entries(target: Path) -> tuple[list[dict[str, object]], bool]:
-    items = sorted(target.iterdir(), key=lambda item: item.name.lower())
-    truncated = len(items) > MAX_DIRECTORY_ENTRIES
     entries: list[dict[str, object]] = []
-    for item in items[:MAX_DIRECTORY_ENTRIES]:
-        try:
-            if item.is_dir():
-                entries.append({"name": item.name, "type": "dir", "size": None})
-            elif item.is_file():
-                entries.append({"name": item.name, "type": "file", "size": item.stat().st_size})
-            else:
-                entries.append({"name": item.name, "type": "other", "size": None})
-        except OSError:
-            entries.append({"name": item.name, "type": "other", "size": None})
+    truncated = False
+    with os.scandir(target) as iterator:
+        for entry in iterator:
+            if len(entries) >= DIRECTORY_SCAN_LIMIT:
+                truncated = True
+                break
+            try:
+                if entry.is_dir(follow_symlinks=False):
+                    entries.append({"name": entry.name, "type": "dir", "size": None})
+                elif entry.is_file(follow_symlinks=False):
+                    entries.append(
+                        {
+                            "name": entry.name,
+                            "type": "file",
+                            "size": entry.stat(follow_symlinks=False).st_size,
+                        }
+                    )
+                else:
+                    entries.append({"name": entry.name, "type": "other", "size": None})
+            except OSError:
+                entries.append({"name": entry.name, "type": "other", "size": None})
+    entries.sort(key=lambda item: str(item["name"]).lower())
+    if len(entries) > MAX_DIRECTORY_ENTRIES:
+        truncated = True
+        entries = entries[:MAX_DIRECTORY_ENTRIES]
     return entries, truncated
 
 
@@ -236,8 +265,14 @@ def _read_file_result(target: Path, max_chars: int) -> dict[str, object]:
         return _failure(f"文件不存在：{target}", path=str(target))
     if target.is_dir():
         return _failure(f"路径是目录，无法读取：{target}", path=str(target))
-    text = target.read_text(encoding="utf-8", errors="replace")
-    content, truncated = _head(text, max_chars)
+    max_bytes = max(max_chars * 4, 4096)
+    with target.open("rb") as handle:
+        data = handle.read(max_bytes + 1)
+    size = target.stat().st_size
+    truncated = size > max_bytes or len(data) > max_bytes
+    text = data[:max_bytes].decode("utf-8", errors="replace")
+    content, text_truncated = _head(text, max_chars)
+    truncated = truncated or text_truncated
     summary = f"已读取文件 {target}，共 {len(content)} 个字符"
     if truncated:
         summary += "（内容已截断）"
@@ -248,6 +283,21 @@ def _read_file_result(target: Path, max_chars: int) -> dict[str, object]:
         "truncated": truncated,
         "summary": summary,
     }
+
+
+async def _read_stream_tail(
+    stream: asyncio.StreamReader,
+    limit_bytes: int,
+) -> bytes:
+    buffer = bytearray()
+    while True:
+        chunk = await stream.read(8192)
+        if not chunk:
+            break
+        buffer.extend(chunk)
+        if len(buffer) > limit_bytes:
+            del buffer[: len(buffer) - limit_bytes]
+    return bytes(buffer)
 
 
 async def _execute_command(
@@ -263,10 +313,25 @@ async def _execute_command(
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
-    try:
-        stdout_bytes, stderr_bytes = await asyncio.wait_for(proc.communicate(), timeout=timeout)
-    except TimeoutError:
+    limit_bytes = max(max_output_chars * 4, 4096)
+    stdout_task = asyncio.create_task(_read_stream_tail(proc.stdout, limit_bytes))
+    stderr_task = asyncio.create_task(_read_stream_tail(proc.stderr, limit_bytes))
+    wait_task = asyncio.create_task(proc.wait())
+    tasks = (stdout_task, stderr_task, wait_task)
+
+    async def cleanup() -> None:
         await terminate_process_tree(proc)
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    try:
+        stdout_bytes, stderr_bytes, exit_code = await asyncio.wait_for(
+            asyncio.gather(*tasks), timeout=timeout
+        )
+    except TimeoutError:
+        await cleanup()
         return {
             "ok": False,
             "error": f"command timeout after {timeout} seconds",
@@ -276,10 +341,10 @@ async def _execute_command(
             "summary": f"命令执行超时（{timeout:g} 秒），已终止进程",
         }
     except asyncio.CancelledError:
-        await terminate_process_tree(proc)
+        await cleanup()
         raise
     except Exception:
-        await terminate_process_tree(proc)
+        await cleanup()
         raise
     stdout = _tail(
         stdout_bytes.decode("utf-8", errors="replace").replace("\r\n", "\n"),
@@ -289,12 +354,12 @@ async def _execute_command(
         stderr_bytes.decode("utf-8", errors="replace").replace("\r\n", "\n"),
         max_output_chars,
     )
-    exit_code = proc.returncode if proc.returncode is not None else -1
-    ok = exit_code == 0
-    summary = "命令执行成功（退出码 0）" if ok else f"命令执行失败（退出码 {exit_code}）"
+    code = exit_code if exit_code is not None else -1
+    ok = code == 0
+    summary = "命令执行成功（退出码 0）" if ok else f"命令执行失败（退出码 {code}）"
     return {
         "ok": ok,
-        "exit_code": exit_code,
+        "exit_code": code,
         "stdout": stdout,
         "stderr": stderr,
         "summary": summary,
@@ -315,8 +380,8 @@ def register_developer_tools(agent: Agent) -> None:
         permission = DEVELOPER_TOOL_PERMISSIONS["list_directory"]
         await _emit_call(deps, call_id, "list_directory", {"path": path}, permission)
         try:
-            target = resolve_workspace_path(deps.workspace, path)
-            result = _list_directory_result(target)
+            target = resolve_safe_workspace_path(deps.workspace, path)
+            result = await asyncio.to_thread(_list_directory_result, target)
         except Exception as exc:
             result = _failure(f"列出目录失败：{exc}")
         return await _emit_result(deps, call_id, result)
@@ -329,8 +394,8 @@ def register_developer_tools(agent: Agent) -> None:
         permission = DEVELOPER_TOOL_PERMISSIONS["read_file"]
         await _emit_call(deps, call_id, "read_file", {"path": path}, permission)
         try:
-            target = resolve_workspace_path(deps.workspace, path)
-            result = _read_file_result(target, deps.max_output_chars)
+            target = resolve_safe_workspace_path(deps.workspace, path)
+            result = await asyncio.to_thread(_read_file_result, target, deps.max_output_chars)
         except Exception as exc:
             result = _failure(f"读取文件失败：{exc}")
         return await _emit_result(deps, call_id, result)

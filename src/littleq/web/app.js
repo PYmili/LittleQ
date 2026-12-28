@@ -139,6 +139,7 @@
     affinityMeter: $("affinity-meter"),
     affinityFill: $("affinity-fill"),
     agentGrid: $("agent-grid"),
+    agentLive: $("agent-live"),
     sessionLabel: $("session-label"),
     turnStatus: $("turn-status"),
     chatLog: $("chat-log"),
@@ -308,7 +309,7 @@
 
   function agentForTool(toolName) {
     const name = typeof toolName === "string" ? toolName.trim() : "";
-    if (!name) return null;
+    if (!name) return "manager";
     if (Object.prototype.hasOwnProperty.call(TOOL_AGENT, name)) {
       return TOOL_AGENT[name];
     }
@@ -336,6 +337,9 @@
     refs.root.dataset.status = status;
     refs.textEl.textContent = info.label;
     replaceIcon(refs.iconSlot, info.icon);
+    if (els.agentLive && status !== "idle") {
+      els.agentLive.textContent = `${AGENT_ROLES[id].tag} ${info.label}`;
+    }
   }
 
   function initAgentTeam() {
@@ -371,7 +375,7 @@
     const agent = agentStates[agentId];
     const wasPending = agent.pending.delete(key);
     agentCallOwners.delete(key);
-    if (!wasPending) return;
+    if (!wasPending && agent.pending.size > 0) return;
     agent.lastResult = ok ? "done" : "fail";
     renderAgent(agentId);
   }
@@ -1280,8 +1284,8 @@
     const ok = msg.ok === true;
     const resultKey = agentCallKey(callId, activeTurn);
     const resultAgentId =
-      agentCallOwners.get(resultKey) || entry.agentId || null;
-    if (resultAgentId) setEntryAgent(entry, resultAgentId);
+      agentCallOwners.get(resultKey) || entry.agentId || "manager";
+    setEntryAgent(entry, resultAgentId);
     resolveAgentResult(callId, activeTurn, ok, resultAgentId);
     entry.status = ok ? "ok" : "fail";
     entry.root.dataset.status = entry.status;
@@ -1338,7 +1342,7 @@
 
     const rawTool = typeof msg.tool === "string" ? msg.tool.trim() : "";
     const tool = rawTool || "未知工具";
-    const toolAgentId = agentForTool(rawTool);
+    const toolAgentId = agentForTool(tool);
     const description =
       typeof msg.description === "string" && msg.description
         ? msg.description
@@ -1362,9 +1366,9 @@
       entry.permEl.hidden = true;
     }
     if (toolAgentId) setEntryAgent(entry, toolAgentId);
-    const ownerId = toolAgentId || entry.agentId || null;
+    const ownerId = toolAgentId || entry.agentId || "manager";
     item.agentId = ownerId;
-    if (ownerId) registerAgentPending(callId, turn, ownerId);
+    registerAgentPending(callId, turn, ownerId);
     if (entry.status === "pending") {
       entry.pendingEl.hidden = false;
       entry.pendingEl.textContent = "等待你的确认…";

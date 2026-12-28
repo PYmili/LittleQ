@@ -114,9 +114,9 @@ Developer Agent 工具与 MCP：
 
 | 工具 | 权限 | 说明 |
 |---|---|---|
-| `list_directory` / `read_file` | safe | 列目录 / 读取 UTF-8 文本（输出有上限截断） |
+| `list_directory` / `read_file` | safe | 列目录 / 读取 UTF-8 文本（仅限当前工作区；有界读取与输出截断） |
 | `write_file` | confirm | 写文件前需 Safety 审查 + 用户确认 |
-| `run_command` | dangerous | 命令执行需 Safety 审查 + 用户确认；限时、剔除 `LITTLEQ_*` 与 GitHub token、超时终止进程树 |
+| `run_command` | dangerous | 命令执行需 Safety 审查 + 用户确认；流式有界输出、限时、剔除 `LITTLEQ_*` 与 GitHub token、超时终止进程树 |
 | chrome-devtools MCP | 按工具分类 | 只读工具（列表/快照/截图/控制台/网络等）safe；交互工具 confirm；`evaluate_script`、`upload_file` dangerous；未知工具默认 confirm |
 
 启用步骤：

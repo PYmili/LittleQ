@@ -1,4 +1,3 @@
-import shlex
 from typing import Any
 
 from pydantic_ai.models.openai import OpenAIChatModel
@@ -7,7 +6,7 @@ from pydantic_ai.providers.openai_compatible import OpenAICompatibleProvider
 from littleq.agent.manager import ManagerAgent
 from littleq.agent.service import AgentService, PlaceholderAgent
 from littleq.agent.team import AgentTeam, build_agent_team
-from littleq.config import Settings
+from littleq.config import Settings, parse_mcp_args
 from littleq.workers.cli import default_workers
 from littleq.workers.manager import WorkerManager
 
@@ -48,7 +47,7 @@ def create_manager_agent(
             model,
             include_chrome_mcp=settings.chrome_devtools_mcp_enabled,
             chrome_mcp_command=settings.chrome_devtools_mcp_command,
-            chrome_mcp_args=tuple(shlex.split(settings.chrome_devtools_mcp_args)),
+            chrome_mcp_args=parse_mcp_args(settings.chrome_devtools_mcp_args),
         )
     return ManagerAgent(
         model,
