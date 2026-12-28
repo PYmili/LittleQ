@@ -8,7 +8,7 @@ import psutil
 import pytest
 
 from littleq.workers.cli import claude_worker_spec
-from littleq.workers.manager import WorkerManager, build_argv
+from littleq.workers.manager import WorkerManager, build_argv, is_sensitive_env_key
 from littleq.workers.spec import WorkerSpec
 
 FAKE_WORKER = """
@@ -266,6 +266,18 @@ def test_worker_does_not_inherit_backend_secrets(fake_script, workdir, monkeypat
         assert "GITHUB=no" in result["output"]
 
     asyncio.run(run())
+
+
+def test_should_match_sensitive_env_keys_case_insensitively():
+    for key in (
+        "LITTLEQ_AUTH_TOKEN",
+        "littleq_auth_token",
+        "GITHUB_TOKEN",
+        "github_token",
+        "Gh_Token",
+    ):
+        assert is_sensitive_env_key(key) is True
+    assert is_sensitive_env_key("PATH") is False
 
 
 def test_task_session_ownership_and_cancel_session(fake_script, workdir):

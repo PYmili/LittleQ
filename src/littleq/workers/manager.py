@@ -30,12 +30,13 @@ def build_argv(spec: WorkerSpec, prompt: str) -> list[str]:
     return [resolved, *args]
 
 
+def is_sensitive_env_key(key: str) -> bool:
+    upper = key.upper()
+    return upper.startswith("LITTLEQ_") or upper in SENSITIVE_ENV_KEYS
+
+
 def worker_env() -> dict[str, str]:
-    return {
-        key: value
-        for key, value in os.environ.items()
-        if not key.startswith("LITTLEQ_") and key not in SENSITIVE_ENV_KEYS
-    }
+    return {key: value for key, value in os.environ.items() if not is_sensitive_env_key(key)}
 
 
 def _wait_and_kill(processes: list[psutil.Process]) -> None:

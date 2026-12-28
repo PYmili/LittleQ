@@ -23,3 +23,12 @@ def test_emotion_state_to_event():
     assert event.mood == Mood.CURIOUS
     assert event.energy == 0.4
     assert event.affinity == 0.9
+
+
+def test_emotion_state_apply_updates_and_clamps():
+    state = EmotionState(mood=Mood.CALM, energy=0.95, affinity=0.05)
+    state.apply("happy", energy_delta=0.2, affinity_delta=-0.1)
+    assert state.mood == Mood.HAPPY
+    assert state.energy == 1.0
+    assert state.affinity == 0.0
+    assert "mood=happy" in state.describe()

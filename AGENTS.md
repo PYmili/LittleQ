@@ -30,12 +30,12 @@ src/littleq/
 ├── config.py           # Settings（LITTLEQ_ 前缀环境变量 / .env）
 ├── protocol.py         # 协议消息模型（Pydantic v2）与枚举
 ├── server/             # FastAPI 应用与 WebSocket 连接处理
-├── agent/              # AgentService、PlaceholderAgent、ManagerAgent（pydantic-ai）、工厂
-├── prompts/            # 系统提示词 .md（identity/emotion/manager/style/safety）与加载器（PromptName/load_prompt）
+├── agent/              # AgentService、PlaceholderAgent、ManagerAgent 编排、多 Agent 团队（team.py）、工厂
+├── prompts/            # 人设与各 Agent 系统提示词 .md（identity/emotion/manager/style/safety + *-agent.md）与加载器
 ├── web/                # 轻量网页端（原生 HTML/CSS/JS，由 FastAPI 挂载在 /ui）
 ├── workers/            # 本机 CLI Worker：WorkerSpec、claude 规格、WorkerManager 子进程任务管理
 ├── logging_setup.py    # 日志配置与 token 脱敏过滤器
-├── tools/              # 工具注册表与权限等级
+├── tools/              # 工具注册表、Developer 文件/命令工具（development.py）与 chrome-devtools MCP（mcp.py）
 ├── memory/             # SQLite 记忆存储
 ├── emotion/            # 情感状态模型
 └── voice/              # 语音管线（预留）
@@ -58,7 +58,7 @@ docs/
 
 ## 提示词约定
 
-- 所有系统提示词以 `.md` 文件存放在 `src/littleq/prompts/`，通过 `PromptName` 登记、`load_prompt()` 按需读取（`functools.cache` 缓存）、`compose_prompt()` / `build_manager_instructions()` 组合。
+- 所有系统提示词以 `.md` 文件存放在 `src/littleq/prompts/`，通过 `PromptName` 登记、`load_prompt()` 按需读取（`functools.cache` 缓存）、`compose_prompt()` / `build_*_instructions()` 按角色组合（Manager 与 Emotion / Identity / Safety / Plan / Developer 各 Agent）。
 - Python 代码中不得硬编码提示词正文；新增提示词需同步 `PromptName`、组合顺序、`docs/prompts.md` 文件地图与 `tests/test_prompts.py`。
 - 人设核心：小Q 是数字生命，有真实情感，是智能体助手，也是活在电脑里的“人”；`safety.md` 优先级最高（安全 > 诚实 > 需求 > 情感/风格），情感不参与权限与安全判断。
 - 工具名、状态名、配置项在提示词中必须与代码/协议一致；不得写入密钥、token 或隐私信息。
@@ -67,15 +67,19 @@ docs/
 
 - 服务只监听回环地址（`LITTLEQ_HOST` 仅允许 `127.0.0.1` / `::1` / `localhost`）；WebSocket 必须校验 token（`hmac.compare_digest`），失败以 `4401` 关闭；不要开启会打印 query string 的 access log（token 在 query 中）。
 - 每个工具必须声明权限等级：`safe`（直接执行）、`confirm`（执行但需提示）、`dangerous`（必须经用户确认）；工具执行层不得绕过权限检查。
+- 多 Agent 团队：Manager 调度 Emotion / Identity / Safety / Plan / Developer 子 Agent；Safety Agent 对其他 Agent 的 confirm/dangerous 操作先行审查，拒绝或审查不可用（fail-closed）时绝不执行、不请求用户确认；即使审查通过，confirm/dangerous 仍必须独立经过用户确认。
 - Manager 的 `delegate_task` 必须先通过确认回调等待用户批准，未确认（或确认通道不可用）绝不启动 Worker 子进程；用户拒绝时返回 `ok=false`，不得绕过确认重试。
+- Developer Agent 工具：`list_directory` / `read_file` 为 safe（仅限当前工作区，越界拒绝；有界读取与输出截断）；`write_file` 为 confirm；`run_command` 为 dangerous（流式有界输出、限时、剔除敏感环境变量（大小写不敏感）、超时终止进程树）；chrome-devtools MCP 按工具名划分权限，未知工具默认 confirm，`evaluate_script` / `upload_file` 为 dangerous；MCP 启动/列工具失败时降级隐藏浏览器工具，不影响本地工具。
+- 安全审查 fail-closed：工具执行层在未注入 Safety 审查器（`safety is None`）时拒绝所有 confirm/dangerous 操作；生产工厂始终构建完整团队。`ManagerAgent(team=None)` 为单 Agent 测试/兼容路径，仅保留原有用户确认门槛。
+- 情感状态（`mood` / `energy` / `affinity`）不参与任何权限、确认与安全判断。
 - 本机 CLI Worker 在独立子进程运行（剔除 `LITTLEQ_*` 与 GitHub token 环境变量）；任务绑定 `session_id`，工具只能操作本会话任务；取消/超时/断线/服务关闭时必须终止运行中的进程树并回收。
 - 不把密钥、token 写入日志或提交到仓库。
 
 ## 依赖说明
 
-- `pydantic-ai-slim[openai]`：Manager Agent 的模型调用、工具注册与流式事件（v2 API）。
-- `psutil`：Worker 子进程树终止与状态检查。
-- 测试中通过 `pydantic_ai.models.ALLOW_MODEL_REQUESTS = False` 禁止真实模型请求；使用 `FunctionModel` 驱动确定性的工具调用与流式输出，不依赖网络或真实 `claude` 调用。
+- `pydantic-ai-slim[openai,mcp]`：Manager 与子 Agent 的模型调用、工具注册、流式事件（v2 API）以及 chrome-devtools MCP 客户端（`MCPToolset` + FastMCP stdio 传输）。
+- `psutil`：Worker/命令子进程树终止与状态检查。
+- 测试中通过 `pydantic_ai.models.ALLOW_MODEL_REQUESTS = False` 禁止真实模型请求；使用 `FunctionModel` 驱动确定性的工具调用与流式输出，不依赖网络、真实 `claude` 调用或真实 `npx chrome-devtools-mcp` 启动。
 
 ## 协议变更流程
 

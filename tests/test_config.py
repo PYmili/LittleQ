@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from littleq.config import Settings
+from littleq.config import Settings, parse_mcp_args
 
 
 def test_settings_defaults(monkeypatch):
@@ -29,6 +29,9 @@ def test_settings_defaults(monkeypatch):
     assert settings.auth_token
     assert settings.token == settings.auth_token
     assert settings.data_dir == Path.home() / ".littleq"
+    assert settings.chrome_devtools_mcp_enabled is True
+    assert settings.chrome_devtools_mcp_command == "npx"
+    assert "chrome-devtools-mcp@latest" in settings.chrome_devtools_mcp_args
 
 
 def test_settings_keeps_explicit_token_and_expands_path(monkeypatch):
@@ -67,3 +70,16 @@ def test_settings_rejects_non_loopback_host():
         Settings(_env_file=None, host="0.0.0.0")
     with pytest.raises(ValidationError):
         Settings(_env_file=None, host="192.168.1.10")
+
+
+def test_parse_mcp_args_splits_defaults_and_preserves_windows_paths():
+    assert parse_mcp_args("") == ()
+    assert parse_mcp_args("-y chrome-devtools-mcp@latest --headless --isolated") == (
+        "-y",
+        "chrome-devtools-mcp@latest",
+        "--headless",
+        "--isolated",
+    )
+    parsed = parse_mcp_args('--userDataDir "C:\\Users\\me\\data"')
+    assert parsed[0] == "--userDataDir"
+    assert parsed[1] == "C:\\Users\\me\\data"

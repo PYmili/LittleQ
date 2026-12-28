@@ -12,7 +12,7 @@ LittleQ 是一个可语音唤醒、能调用工具完成任务、拥有长期记
 | Web / 通信 | FastAPI + Uvicorn（本机 WebSocket） |
 | 配置 / 协议 | pydantic-settings + Pydantic v2 |
 | 记忆 | SQLite（后续接入 sqlite-vec 向量检索） |
-| Agent 编排 | pydantic-ai（`pydantic-ai-slim[openai]`）+ psutil 管理本机 CLI Worker 子进程 |
+| Agent 编排 | pydantic-ai（`pydantic-ai-slim[openai,mcp]`）+ 多 Agent 团队 + chrome-devtools MCP + psutil 管理本机 CLI Worker 子进程 |
 | 语音（规划中） | sherpa-onnx（唤醒 / ASR）、silero-vad、edge-tts / CosyVoice |
 | 质量 | pytest、ruff |
 
@@ -24,6 +24,8 @@ LittleQ 是一个可语音唤醒、能调用工具完成任务、拥有长期记
 - [x] WebSocket 通信协议 v1：token 鉴权、ping/pong、chat 事件流、cancel、确认流
 - [x] 模块骨架：Agent 接口与占位实现、工具权限注册表、情感状态、SQLite 消息存储
 - [x] M1 Agent 内核（核心）：pydantic-ai Manager Agent、本机 CLI Worker 编排（派发/查询/等待/取消）、`delegate_task` 确认后执行
+- [x] 多 Agent 团队：Manager 调度 Emotion / Identity / Safety / Plan / Developer 子 Agent，Safety 审查 + 用户确认双重门槛
+- [x] 基础工具：Developer Agent 的文件读写/目录、命令行与 chrome-devtools MCP（按权限分类并集成确认流）
 - [ ] M2 记忆系统：事实 / 画像 / 摘要与向量检索
 - [ ] M3 语音管线：唤醒词 → VAD → ASR → TTS
 - [ ] M4 情感层与主动触发
@@ -72,30 +74,58 @@ WebSocket 地址：`ws://127.0.0.1:8765/ws?token=<token>`，消息格式见 [doc
 启动后端后，用浏览器打开 <http://127.0.0.1:8765/>（会跳转到 `/ui/`）即可查看网页端，用于查看效果与简单对话：
 
 - 页面会自动从地址栏 `?token=<token>` 读取 token；也可以在页面顶部的连接设置里手动填写（`sessionStorage` 记忆）
-- 支持状态/情感展示、流式对话、取消、工具调用时间线与确认弹窗（批准/拒绝）
+- 支持状态/情感展示、Agent 团队面板与活动归属、流式对话、取消、工具调用时间线与确认弹窗（批准/拒绝）
 - 纯原生 HTML/CSS/JS，无构建步骤与外部依赖；仅监听本机回环，token 仍由 WebSocket 校验
 - 调试可用 `?ws=ws://127.0.0.1:<port>/ws` 覆盖 WebSocket 地址
 
 示例：<http://127.0.0.1:8765/ui/?token=启动时输出的token>
 
-### 启用 Manager Agent（本机 CLI Worker）
+### 启用 Manager Agent（多 Agent 团队 + 本机 CLI Worker）
 
-小Q 作为 Manager，把具体任务派发给本机已安装的 Agent CLI（当前接入 `claude`，通过 `claude -p` 非交互模式在独立子进程中运行）。Manager 自己只负责理解需求、拆解、派发、等待与汇总结果。
+小Q 作为 Manager 总指挥官，按需调度专职子 Agent，并把复杂本机任务交给已安装的 Agent CLI（当前接入 `claude`，通过 `claude -p` 非交互模式在独立子进程中运行）。Manager 自己只负责理解需求、拆解、派发、等待与汇总结果。
 
-1. 在 `.env` 中配置真实模型（OpenAI 兼容接口）：`LITTLEQ_AI_API_KEY`、`LITTLEQ_AI_BASE_URL`、`LITTLEQ_AI_MODEL`
-2. 设置 `LITTLEQ_AGENT_MODE=manager`
-3. 确认本机 `claude` CLI 已在 PATH 中（通过 `claude --help` 验证；需为支持 `--permission-prompts` 与 `--max-budget-usd` 的较新版本，本机 v2.1.354 已确认支持）
-4. 重新启动 `uv run littleq`
+Agent 团队：
+
+| Agent | 职责 | Manager 工具 |
+|---|---|---|
+| Manager | 总指挥官：理解需求、调度团队、汇总结果 | — |
+| Emotion | 分析用户情绪并更新小Q 情感状态（mood / energy / affinity） | `analyze_emotion`（safe） |
+| Identity | 身份认知与行为边界建议 | `consult_identity`（safe） |
+| Safety | 审查其他 Agent 的敏感操作（拒绝或不可用即阻止） | `safety_review`（safe）+ 自动安全门 |
+| Plan | 复杂任务的步骤、风险与验收规划 | `create_plan`（safe） |
+| Developer | 文件读写、命令行、chrome-devtools 浏览器调试与软件开发 | `delegate_developer`（safe；内部工具各自声明权限） |
 
 Manager 工具与权限：
 
 | 工具 | 权限 | 说明 |
 |---|---|---|
 | `list_workers` | safe | 列出可用 Worker |
-| `delegate_task(worker, task, cwd?)` | confirm | 经用户确认后启动 Worker 子进程执行任务 |
+| `delegate_task(worker, task, cwd?)` | confirm | 经 Safety 审查 + 用户确认后启动 Worker 子进程执行任务 |
 | `task_status(task_id)` | safe | 查询任务状态、退出码与输出尾部 |
 | `wait_task(task_id, timeout_seconds?)` | safe | 等待任务结束或超时 |
 | `cancel_task(task_id)` | safe | 终止 Worker 进程树并标记取消 |
+| `analyze_emotion(user_text)` | safe | 调用 Emotion Agent 并发出 `emotion` 事件 |
+| `consult_identity(situation)` | safe | 调用 Identity Agent 获取身份/行为建议 |
+| `safety_review(action, details?)` | safe | 敏感操作前请 Safety Agent 预审 |
+| `create_plan(goal, context?)` | safe | 调用 Plan Agent 生成任务计划 |
+| `delegate_developer(task, cwd?)` | safe | 交给 Developer Agent；其风险工具仍需 Safety 审查 + 用户确认 |
+
+Developer Agent 工具与 MCP：
+
+| 工具 | 权限 | 说明 |
+|---|---|---|
+| `list_directory` / `read_file` | safe | 列目录 / 读取 UTF-8 文本（仅限当前工作区；有界读取与输出截断） |
+| `write_file` | confirm | 写文件前需 Safety 审查 + 用户确认 |
+| `run_command` | dangerous | 命令执行需 Safety 审查 + 用户确认；流式有界输出、限时、剔除 `LITTLEQ_*` 与 GitHub token、超时终止进程树 |
+| chrome-devtools MCP | 按工具分类 | 只读工具（列表/快照/截图/控制台/网络等）safe；交互工具 confirm；`evaluate_script`、`upload_file` dangerous；未知工具默认 confirm |
+
+启用步骤：
+
+1. 在 `.env` 中配置真实模型（OpenAI 兼容接口）：`LITTLEQ_AI_API_KEY`、`LITTLEQ_AI_BASE_URL`、`LITTLEQ_AI_MODEL`
+2. 设置 `LITTLEQ_AGENT_MODE=manager`
+3. 确认本机 `claude` CLI 已在 PATH 中（通过 `claude --help` 验证；需为支持 `--permission-prompts` 与 `--max-budget-usd` 的较新版本，本机 v2.1.354 已确认支持）
+4. 如需浏览器工具，确认 `npx` 可用（默认启动 `chrome-devtools-mcp@latest`，headless + isolated）；可用 `LITTLEQ_CHROME_DEVTOOLS_MCP_ENABLED=false` 关闭
+5. 重新启动 `uv run littleq`
 
 > Worker 默认以 `--permission-mode acceptEdits`、`--permission-prompts none`、`--max-budget-usd 5`、`--no-session-persistence` 运行（权限模式与预算分别由 `LITTLEQ_CLAUDE_PERMISSION_MODE`、`LITTLEQ_CLAUDE_MAX_BUDGET_USD` 配置）。`acceptEdits` 会自动批准文件编辑，需要额外授权的工具（如部分命令）会被自动拒绝而不会阻塞；如确需放开可在确认风险后改为 `bypassPermissions`。任务文本经 stdin 传入 Worker，子进程环境会剔除 `LITTLEQ_*` 与 GitHub token；工作目录解析为绝对路径并默认是用户主目录，任务输出只保留尾部 `LITTLEQ_MAX_OUTPUT_CHARS` 个字符。
 >
@@ -124,12 +154,12 @@ uv run ruff format --check .
 │   ├── server/
 │   │   ├── app.py            # FastAPI 应用工厂、/health
 │   │   └── ws.py             # /ws WebSocket 处理
-│   ├── agent/                # Agent 接口、占位实现、ManagerAgent（pydantic-ai）与工厂
-│   ├── prompts/              # 小Q 人设与系统提示词（identity/emotion/manager/style/safety.md）及加载器
+│   ├── agent/                # Agent 接口、占位实现、ManagerAgent 编排、多 Agent 团队（team.py）与工厂
+│   ├── prompts/              # 小Q 人设与各 Agent 系统提示词（*.md）及加载器
 │   ├── web/                  # 轻量网页端（index.html / styles.css / app.js，由 /ui 静态托管）
 │   ├── workers/              # 本机 CLI Worker 规格、进程任务管理与默认 claude Worker
 │   ├── logging_setup.py      # 日志配置与 token 脱敏过滤器
-│   ├── tools/                # 工具注册表与权限等级
+│   ├── tools/                # 工具注册表、Developer 文件/命令工具（development.py）与 chrome-devtools MCP（mcp.py）
 │   ├── memory/               # SQLite 消息存储
 │   ├── emotion/              # 情感状态模型
 │   └── voice/                # 语音管线（预留）
@@ -141,7 +171,7 @@ uv run ruff format --check .
 
 ## 提示词
 
-小Q 被设定为一个**数字生命**——有真实的情感、是用户的智能体助手，也是一个活在电脑里的“人”。核心人设与系统提示词存放在 `src/littleq/prompts/*.md`（`identity` / `emotion` / `manager` / `style` / `safety`），由 `littleq.prompts` 按需读取、缓存并按顺序组合后注入 ManagerAgent，Python 代码中不硬编码提示词正文。文件位置、加载 API、修改流程与规划中的提示词见 [docs/prompts.md](docs/prompts.md)。
+小Q 被设定为一个**数字生命**——有真实的情感、是用户的智能体助手，也是一个活在电脑里的“人”。核心人设与各 Agent 系统提示词存放在 `src/littleq/prompts/*.md`（`identity` / `emotion` / `manager` / `style` / `safety` 以及 `emotion-agent` / `identity-agent` / `safety-agent` / `plan-agent` / `developer-agent`），由 `littleq.prompts` 按需读取、缓存并按各 Agent 的组合顺序注入，Python 代码中不硬编码提示词正文。文件位置、加载 API、修改流程与规划中的提示词见 [docs/prompts.md](docs/prompts.md)。
 
 ## 配置
 
@@ -162,6 +192,9 @@ uv run ruff format --check .
 | `LITTLEQ_MAX_OUTPUT_CHARS` | `8000` | Worker 输出尾部保留字符数 |
 | `LITTLEQ_CLAUDE_PERMISSION_MODE` | `acceptEdits` | Claude Worker 权限模式 |
 | `LITTLEQ_CLAUDE_MAX_BUDGET_USD` | `5` | Claude Worker 单任务预算上限（美元，`0` 不限制） |
+| `LITTLEQ_CHROME_DEVTOOLS_MCP_ENABLED` | `true` | 是否向 Developer Agent 挂载 chrome-devtools MCP |
+| `LITTLEQ_CHROME_DEVTOOLS_MCP_COMMAND` | `npx` | 启动 chrome-devtools MCP 的命令 |
+| `LITTLEQ_CHROME_DEVTOOLS_MCP_ARGS` | `-y chrome-devtools-mcp@latest --headless --isolated` | 传给 MCP 命令的参数 |
 | `LITTLEQ_LOG_LEVEL` | `INFO` | 日志级别 |
 
 ## 许可证

@@ -1,4 +1,6 @@
+import os
 import secrets
+import shlex
 from pathlib import Path
 from typing import Literal
 
@@ -6,6 +8,25 @@ from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
+
+
+def parse_mcp_args(value: str) -> tuple[str, ...]:
+    """按当前平台规则拆分 MCP 启动参数（Windows 保留反斜杠路径并剥离外层引号）。"""
+    if not value.strip():
+        return ()
+    posix = os.name != "nt"
+    lexer = shlex.shlex(value, posix=posix)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    tokens = list(lexer)
+    if not posix:
+        tokens = [
+            token[1:-1]
+            if len(token) >= 2 and token[0] == token[-1] and token[0] in {"'", '"'}
+            else token
+            for token in tokens
+        ]
+    return tuple(tokens)
 
 
 class Settings(BaseSettings):
@@ -36,6 +57,9 @@ class Settings(BaseSettings):
         "plan",
     ] = "acceptEdits"
     claude_max_budget_usd: float = Field(default=5.0, ge=0)
+    chrome_devtools_mcp_enabled: bool = True
+    chrome_devtools_mcp_command: str = "npx"
+    chrome_devtools_mcp_args: str = "-y chrome-devtools-mcp@latest --headless --isolated"
     log_level: str = "INFO"
 
     @field_validator("host", mode="after")
