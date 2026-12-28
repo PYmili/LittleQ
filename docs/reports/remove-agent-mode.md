@@ -1,7 +1,7 @@
 # 移除 Agent Mode 验收报告
 
 - 日期：2026-12-28
-- 分支：`refactor/remove-agent-mode`（基线 `main @ d8f8bdf`，提交 `bc66811`、`e576ff8` 及审查修复）
+- 分支：`refactor/remove-agent-mode`（基线 `main @ d8f8bdf`，提交 `bc66811`、`e576ff8`、`b4fdb42`；状态：已合并，PR [#5](https://github.com/PYmili/LittleQ/pull/5)，merge commit `8424c4c`）
 - 设计规格：[开发计划](../plans/remove-agent-mode.md)
 
 ## 功能验收

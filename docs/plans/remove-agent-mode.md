@@ -2,7 +2,7 @@
 
 > 分支：`refactor/remove-agent-mode`
 > 基线：`main @ d8f8bdf`（211 passed）
-> 状态：验收通过 / 待合并（PR [#5](https://github.com/PYmili/LittleQ/pull/5)）
+> 状态：已合并（PR [#5](https://github.com/PYmili/LittleQ/pull/5)，merge commit `8424c4c`）
 > 结果：[验收报告](../reports/remove-agent-mode.md)
 
 ## 1. 目标
