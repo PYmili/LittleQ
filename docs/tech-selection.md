@@ -71,7 +71,7 @@ v1 非目标：多用户、云部署、账号体系、远程访问、移动端�
 
 ## 3. 选型总表
 
-表中版本为 2026-12-28 查询 PyPI / 本机工具所得的基线值，实际安装版本由 `uv.lock` 锁定；未列出的子依赖以安装时解析为准（待安装时确认）。
+表中版本为 2026-12-28 查询 PyPI / 本机工具所得的基线值。标注「规划」的组件尚未加入 `pyproject.toml`，将在对应里程碑引入；当前已安装依赖（fastapi、uvicorn、pydantic、pydantic-settings、pytest、httpx、ruff）的实际版本以 `uv.lock` 为准；未列出的子依赖以安装时解析为准（待安装时确认）。
 
 | 层 | 选型 | 版本 / 来源 | 选择理由 |
 |---|---|---|---|
@@ -79,16 +79,16 @@ v1 非目标：多用户、云部署、账号体系、远程访问、移动端�
 | Web 框架 | FastAPI + Uvicorn（standard 含 WebSocket） | fastapi 0.169.1、uvicorn 0.58.0（PyPI；Context7 已核实 WS/close/lifespan） | 原生 WebSocket、`close(code, reason)` 可发 4401、`Depends` 校验 query token、lifespan 管理模型/DB |
 | 配置 | pydantic-settings | 2.16.4（Context7 + PyPI 已核实） | `SettingsConfigDict(env_prefix="LITTLEQ_", env_file=".env")`，类型校验，敏感值只走环境变量 |
 | 协议校验 | Pydantic v2 | 2.14.4（PyPI 已核实） | 每个 `type` 一个模型；未知 `type` 回 `error`（`unsupported_message`），不关闭连接 |
-| LLM 接入 | `openai` 官方 Python SDK（`AsyncOpenAI`，自定义 `base_url`，流式 + tool calls） | openai 3.76.1（Context7 + PyPI 已核实） | 一套客户端覆盖云端与 Ollama/vLLM；流式事件与工具参数增量由 SDK 提供 |
+| LLM 接入 | `openai` 官方 Python SDK（`AsyncOpenAI`，自定义 `base_url`，流式 + tool calls） | openai 3.76.1（Context7 + PyPI 已核实；规划，M1 加入依赖） | 一套客户端覆盖云端与 Ollama/vLLM；流式事件与工具参数增量由 SDK 提供 |
 | Agent 循环 | 自研薄循环（目标 200–400 行） | 设计决策 | 精确映射协议事件、确认流与取消；不引入框架黑盒 |
 | 工具系统 | 自研注册表 + Pydantic 参数模型 + 三级权限（safe / confirm / dangerous）+ `call_id` 确认流 | 与 protocol v1 对齐 | 最小权限、可审计；权限由注册表声明，不信任 LLM 自述 |
-| 记忆 | SQLite（WAL）+ sqlite-vec 向量检索 | sqlite-vec 0.1.9（Context7 + PyPI 已核实） | 单文件、零服务；`vec0` 虚表 + KNN（cosine）；事实/画像/摘要同库事务 |
-| 语音输入 | sherpa-onnx（KWS + SenseVoice ASR ONNX）、silero-vad、sounddevice | sherpa-onnx 2.0.4、silero-vad 6.3、sounddevice 0.5.6（PyPI；Tavily 已核实方案现状） | 纯 CPU/ONNX 本地实时；KWS 开放词表可自定义「小Q」；VAD 判断句尾；模型按需下载 |
-| TTS | MVP：edge-tts；后续可选 CosyVoice / GPT-SoVITS | edge-tts 7.4.3（PyPI；Tavily 已核实） | MVP 免本地模型下载（需联网）；edge-tts 为非官方在线接口，抽象 `TTSEngine` 便于替换 |
+| 记忆 | SQLite（WAL）+ sqlite-vec 向量检索 | sqlite-vec 0.1.9（Context7 + PyPI 已核实；规划，M2 加入依赖） | 单文件、零服务；`vec0` 虚表 + KNN（cosine）；事实/画像/摘要同库事务 |
+| 语音输入 | sherpa-onnx（KWS + SenseVoice ASR ONNX）、silero-vad、sounddevice | sherpa-onnx 2.0.4、silero-vad 6.3、sounddevice 0.5.6（PyPI；Tavily 已核实方案现状；规划，M3 加入依赖） | 纯 CPU/ONNX 本地实时；KWS 开放词表可自定义「小Q」；VAD 判断句尾；模型按需下载 |
+| TTS | MVP：edge-tts；后续可选 CosyVoice / GPT-SoVITS | edge-tts 7.4.3（PyPI；Tavily 已核实；规划，M3 加入依赖） | MVP 免本地模型下载（需联网）；edge-tts 为非官方在线接口，抽象 `TTSEngine` 便于替换 |
 | 情感 | 确定性状态机：`mood`（calm/happy/curious/focused/concerned）、`energy`、`affinity` ∈ [0,1] | 与 protocol v1 的 `emotion` 事件对齐 | 可测试、可解释；注入 system prompt，不参与任何权限或安全判定 |
 | 日志 | stdlib `logging`（stderr + 滚动文件，结构化 kv） | 设计决策 | 零额外依赖，与 Uvicorn 日志衔接；token/密钥脱敏 |
-| 测试与质量 | pytest + httpx、ruff、可选 pyright | pytest 9.2.0、httpx 0.29.0、ruff 0.17.8、pyright 1.1.414（PyPI 已核实） | 协议层与 Agent 循环单测；TestClient 做 WS 端到端；ruff 统一格式与 lint |
-| 打包 | PyInstaller（后期，`--onedir`） | pyinstaller 6.22.3（PyPI 已核实） | 免装 Python；排除 torch/CUDA，模型外置按需下载 |
+| 测试与质量 | pytest + httpx、ruff、可选 pyright | pytest 9.2.0、httpx 0.29.0、ruff 0.17.8、pyright 1.1.414（PyPI 已核实；pyright 为可选，当前未安装） | 协议层与 Agent 循环单测；TestClient 做 WS 端到端；ruff 统一格式与 lint |
+| 打包 | PyInstaller（后期，`--onedir`） | pyinstaller 6.22.3（PyPI 已核实；规划，发行期） | 免装 Python；排除 torch/CUDA，模型外置按需下载 |
 
 ## 4. 关键决策与放弃的备选
 
@@ -121,7 +121,7 @@ M1 的 Agent 循环本质很小：拼 messages + tools → 流式调用 LLM → 
 |---|---|
 | Python 打包体积与冷启动 | 发行阶段用 PyInstaller `--onedir`；排除 torch/CUDA 等未用模块；KWS/ASR/VAD/TTS 与 sqlite-vec 懒加载；模型不进安装包；无语音模式下后端可独立启动 |
 | 端到端语音延迟 | 见下方延迟预算；音频分帧流式处理，ASR 最终结果一确定立即请求 LLM，回复按句切分流式送 TTS；M3 记录实测分布并校准 |
-| 工具执行安全 | 仅监听 `127.0.0.1`；`LITTLEQ_AUTH_TOKEN` 未配置时每次启动随机生成，校验失败以 `4401` 断开；`confirm` / `dangerous` 必须经 `confirm_response` 批准，`dangerous` 附加醒目提示、不自动重试；参数 Pydantic 校验，命令/路径限制在白名单与工作目录内；支持 `cancel` 与超时；执行写审计日志；情感状态不参与权限判定 |
+| 工具执行安全 | 仅监听回环地址（`LITTLEQ_HOST` 仅允许 `127.0.0.1` / `::1` / `localhost`）；`LITTLEQ_AUTH_TOKEN` 未配置时每次启动随机生成，校验失败以 `4401` 断开；关闭 uvicorn access log，避免 query 中的 token 写入日志；`confirm` / `dangerous` 必须经 `confirm_response` 批准，`dangerous` 附加醒目提示、不自动重试；参数 Pydantic 校验，命令/路径限制在白名单与工作目录内；支持 `cancel` 与超时；执行写审计日志；情感状态不参与权限判定 |
 | 云端 LLM 成本 | 聊天历史按窗口裁剪 + 摘要压缩；记忆只注入检索到的 top-k；记录 token 用量并设上限；`LITTLEQ_AI_BASE_URL` 可切到本地 Ollama 作为离线/省钱备选 |
 | 模型文件体积与分发 | 模型清单（名称、大小、SHA256）写入配置，首次启用语音时下载到 `LITTLEQ_DATA_DIR/models/`；不提交 git，CI 不下载大模型；缺失时自动退回纯文本模式 |
 | edge-tts 非官方接口可能失效 | 仅作 MVP；定义 `TTSEngine` 接口，失效时降级为本地 CosyVoice/GPT-SoVITS 或仅文本输出 |

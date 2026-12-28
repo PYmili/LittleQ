@@ -3,11 +3,10 @@ import uuid
 from collections.abc import AsyncIterator
 from typing import Protocol
 
+from littleq.emotion.state import EmotionState
 from littleq.protocol import (
     AgentState,
     Done,
-    Emotion,
-    Mood,
     ServerEvent,
     State,
     Token,
@@ -28,7 +27,7 @@ class PlaceholderAgent:
 
     async def chat(self, session_id: str, text: str) -> AsyncIterator[ServerEvent]:
         yield State(session_id=session_id, state=AgentState.THINKING)
-        yield Emotion(session_id=session_id, mood=Mood.CALM, energy=0.6, affinity=0.5)
+        yield EmotionState().to_event(session_id)
         for chunk in _chunk_text(PLACEHOLDER_REPLY, 8):
             await asyncio.sleep(0)
             yield Token(session_id=session_id, text=chunk)

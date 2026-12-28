@@ -19,7 +19,7 @@ def workdir() -> Iterator[Path]:
 
 @pytest.fixture
 def settings(workdir: Path) -> Settings:
-    return Settings(auth_token=TEST_TOKEN, data_dir=workdir / "data")
+    return Settings(_env_file=None, auth_token=TEST_TOKEN, data_dir=workdir / "data")
 
 
 @pytest.fixture

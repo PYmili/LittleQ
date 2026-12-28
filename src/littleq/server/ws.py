@@ -2,9 +2,8 @@ import asyncio
 import hmac
 import json
 import logging
-import uuid
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, WebSocket
 from pydantic import ValidationError
 
 from littleq.agent.service import AgentService, PlaceholderAgent
@@ -15,19 +14,19 @@ from littleq.protocol import (
     Chat,
     ClientMessage,
     ConfirmResponse,
-    Done,
     Error,
     Ping,
     Pong,
     Ready,
     ServerEvent,
     State,
+    dump_server_event,
     parse_client_message,
 )
 
 logger = logging.getLogger(__name__)
 
-KNOWN_CLIENT_TYPES = {"ping", "chat", "confirm_response", "cancel"}
+KNOWN_CLIENT_TYPES = frozenset({"ping", "chat", "confirm_response", "cancel"})
 
 
 class Connection:
@@ -36,20 +35,24 @@ class Connection:
         self.agent = agent
         self._send_lock = asyncio.Lock()
         self._tasks: dict[str, asyncio.Task[None]] = {}
-        self._pending: dict[str, asyncio.Future[bool]] = {}
+        self._pending: dict[tuple[str, str], asyncio.Future[bool]] = {}
 
     async def send(self, event: ServerEvent) -> None:
         async with self._send_lock:
-            await self.websocket.send_text(event.model_dump_json(exclude_none=True))
+            await self.websocket.send_text(dump_server_event(event))
 
     async def run(self) -> None:
         await self.send(Ready())
         try:
             while True:
-                raw = await self.websocket.receive_text()
-                await self._handle_raw(raw)
-        except WebSocketDisconnect:
-            pass
+                message = await self.websocket.receive()
+                if message["type"] == "websocket.disconnect":
+                    break
+                text = message.get("text")
+                if text is None:
+                    await self.send(Error(code="invalid_message", message="text frame required"))
+                    continue
+                await self._handle_raw(text)
         finally:
             await self._shutdown()
 
@@ -60,10 +63,20 @@ class Connection:
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
         self._tasks.clear()
+        self._clear_all_pending()
+
+    def _clear_all_pending(self) -> None:
         for future in self._pending.values():
             if not future.done():
                 future.cancel()
         self._pending.clear()
+
+    def _clear_pending(self, session_id: str) -> None:
+        keys = [key for key in self._pending if key[0] == session_id]
+        for key in keys:
+            future = self._pending.pop(key)
+            if not future.done():
+                future.cancel()
 
     async def _handle_raw(self, raw: str) -> None:
         try:
@@ -75,22 +88,24 @@ class Connection:
             await self.send(Error(code="invalid_message", message="missing message type"))
             return
         session_id = payload.get("session_id")
-        if not isinstance(session_id, str):
-            session_id = None
+        session = session_id if isinstance(session_id, str) else None
         msg_type = payload.get("type")
-        if msg_type not in KNOWN_CLIENT_TYPES:
+        if not isinstance(msg_type, str) or msg_type not in KNOWN_CLIENT_TYPES:
+            label = msg_type if isinstance(msg_type, str) else type(msg_type).__name__
             await self.send(
                 Error(
-                    session_id=session_id,
+                    session_id=session,
                     code="unsupported_message",
-                    message=f"unsupported message type: {msg_type}",
+                    message=f"unsupported message type: {label}",
                 )
             )
             return
         try:
             message = parse_client_message(raw)
         except ValidationError as exc:
-            await self.send(Error(session_id=session_id, code="invalid_message", message=str(exc)))
+            await self.send(
+                Error(session_id=session, code="invalid_message", message=_format_validation(exc))
+            )
             return
         await self._dispatch(message)
 
@@ -103,12 +118,12 @@ class Connection:
             case Cancel():
                 await self._cancel(message.session_id)
             case ConfirmResponse():
-                future = self._pending.get(message.call_id)
+                future = self._pending.get((message.session_id, message.call_id))
                 if future is not None and not future.done():
                     future.set_result(message.approved)
 
     async def _start_chat(self, session_id: str, text: str) -> None:
-        await self._cancel_task(session_id)
+        await self._cancel_task(session_id, notify=True)
         task = asyncio.create_task(self._run_chat(session_id, text))
         self._tasks[session_id] = task
         task.add_done_callback(lambda finished: self._task_done(session_id, finished))
@@ -116,8 +131,8 @@ class Connection:
     def _task_done(self, session_id: str, task: asyncio.Task[None]) -> None:
         if self._tasks.get(session_id) is task:
             self._tasks.pop(session_id, None)
-        if not task.cancelled() and task.exception() is not None:
-            logger.error("chat task failed session_id=%s", session_id, exc_info=task.exception())
+        if not task.cancelled():
+            task.exception()
 
     async def _run_chat(self, session_id: str, text: str) -> None:
         try:
@@ -127,19 +142,37 @@ class Connection:
             raise
         except Exception as exc:
             logger.exception("agent chat failed session_id=%s", session_id)
+            await self.send(State(session_id=session_id, state=AgentState.IDLE))
             await self.send(Error(session_id=session_id, code="internal_error", message=str(exc)))
+        finally:
+            self._clear_pending(session_id)
 
-    async def _cancel_task(self, session_id: str) -> None:
+    async def _cancel_task(self, session_id: str, *, notify: bool) -> bool:
         task = self._tasks.pop(session_id, None)
         if task is None or task.done():
-            return
+            return False
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+        self._clear_pending(session_id)
+        if notify:
+            await self.send(State(session_id=session_id, state=AgentState.IDLE))
+            await self.send(
+                Error(session_id=session_id, code="cancelled", message="turn cancelled")
+            )
+        return True
 
     async def _cancel(self, session_id: str) -> None:
-        await self._cancel_task(session_id)
-        await self.send(State(session_id=session_id, state=AgentState.IDLE))
-        await self.send(Done(session_id=session_id, message_id=str(uuid.uuid4())))
+        cancelled = await self._cancel_task(session_id, notify=True)
+        if not cancelled:
+            await self.send(State(session_id=session_id, state=AgentState.IDLE))
+
+
+def _format_validation(exc: ValidationError) -> str:
+    parts = []
+    for error in exc.errors()[:5]:
+        location = ".".join(str(item) for item in error.get("loc", ()))
+        parts.append(f"{location}: {error.get('msg', 'invalid')}")
+    return "; ".join(parts)[:500]
 
 
 def create_ws_router(settings: Settings, agent: AgentService | None = None) -> APIRouter:

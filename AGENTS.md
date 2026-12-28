@@ -12,8 +12,8 @@ LittleQ（小Q）是一个可语音唤醒、能调用工具完成任务、拥有
 uv sync                        # 安装依赖（首次/依赖变更后）
 uv run littleq                 # 启动后端服务（默认 127.0.0.1:8765）
 uv run pytest -q               # 运行全部测试
-uv run pytest tests/test_server.py::test_health  # 运行单个测试
-uv run pytest -k websocket     # 按名称筛选
+uv run pytest tests/test_health.py::test_health  # 运行单个测试
+uv run pytest -k ws            # 按名称筛选
 uv run ruff check .            # 静态检查
 uv run ruff format .           # 格式化
 uv run ruff format --check .   # 格式检查
@@ -35,7 +35,7 @@ src/littleq/
 ├── memory/             # SQLite 记忆存储
 ├── emotion/            # 情感状态模型
 └── voice/              # 语音管线（预留）
-tests/                  # pytest 测试（镜像 src 结构）
+tests/                  # pytest 测试（扁平目录：test_health / test_ws / test_protocol 等）
 docs/
 ├── tech-selection.md   # 技术选型与路线图
 └── protocol.md         # 与桌面端的通信协议 v1
@@ -53,7 +53,7 @@ docs/
 
 ## 安全约定
 
-- 服务只监听 `127.0.0.1`；WebSocket 必须校验 token（`hmac.compare_digest`），失败以 `4401` 关闭。
+- 服务只监听回环地址（`LITTLEQ_HOST` 仅允许 `127.0.0.1` / `::1` / `localhost`）；WebSocket 必须校验 token（`hmac.compare_digest`），失败以 `4401` 关闭；不要开启会打印 query string 的 access log（token 在 query 中）。
 - 每个工具必须声明权限等级：`safe`（直接执行）、`confirm`（执行但需提示）、`dangerous`（必须经用户确认）；工具执行层不得绕过权限检查。
 - 不把密钥、token 写入日志或提交到仓库。
 

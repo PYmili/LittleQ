@@ -19,7 +19,13 @@ def test_memory_store_roundtrip(workdir):
             message["id"] for message in messages
         )
 
-        assert len(store.list_messages("s-1", limit=1)) == 1
+        assert [message["content"] for message in store.list_messages("s-1", limit=1)] == ["你好呀"]
         assert store.list_messages("missing") == []
+
+        for index in range(60):
+            store.append("s-many", "user", f"m{index}")
+        latest = store.list_messages("s-many", limit=50)
+        assert len(latest) == 50
+        assert [message["content"] for message in latest] == [f"m{i}" for i in range(10, 60)]
     finally:
         store.close()

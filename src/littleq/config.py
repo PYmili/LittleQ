@@ -4,6 +4,8 @@ from pathlib import Path
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -21,6 +23,13 @@ class Settings(BaseSettings):
     ai_base_url: str = "https://api.deepseek.com/v1"
     ai_model: str = "deepseek-chat"
     log_level: str = "INFO"
+
+    @field_validator("host", mode="after")
+    @classmethod
+    def _require_loopback(cls, value: str) -> str:
+        if value not in LOOPBACK_HOSTS:
+            raise ValueError(f"host must be loopback ({', '.join(sorted(LOOPBACK_HOSTS))})")
+        return value
 
     @field_validator("auth_token", mode="after")
     @classmethod

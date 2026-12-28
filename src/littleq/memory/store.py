@@ -31,8 +31,10 @@ class MemoryStore:
 
     def list_messages(self, session_id: str, limit: int = 50) -> list[dict[str, object]]:
         rows = self._conn.execute(
+            "SELECT id, session_id, role, content, created_at FROM ("
             "SELECT id, session_id, role, content, created_at FROM messages "
-            "WHERE session_id = ? ORDER BY id ASC LIMIT ?",
+            "WHERE session_id = ? ORDER BY id DESC LIMIT ?"
+            ") ORDER BY id ASC",
             (session_id, limit),
         ).fetchall()
         return [dict(row) for row in rows]
