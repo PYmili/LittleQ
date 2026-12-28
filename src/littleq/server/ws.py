@@ -39,6 +39,7 @@ class Connection:
         self._send_lock = asyncio.Lock()
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._pending: dict[tuple[str, str], asyncio.Future[bool]] = {}
+        self._sessions: set[str] = set()
 
     async def send(self, event: ServerEvent) -> None:
         async with self._send_lock:
@@ -67,6 +68,13 @@ class Connection:
             await asyncio.gather(*tasks, return_exceptions=True)
         self._tasks.clear()
         self._clear_all_pending()
+        close_sessions = getattr(self.agent, "close_sessions", None)
+        if callable(close_sessions) and self._sessions:
+            try:
+                await close_sessions(set(self._sessions))
+            except Exception:
+                logger.exception("failed to close sessions on disconnect")
+        self._sessions.clear()
 
     def _clear_all_pending(self) -> None:
         for future in self._pending.values():
@@ -113,6 +121,8 @@ class Connection:
         await self._dispatch(message)
 
     async def _dispatch(self, message: ClientMessage) -> None:
+        if isinstance(message, (Chat, Cancel, ConfirmResponse)):
+            self._sessions.add(message.session_id)
         match message:
             case Ping():
                 await self.send(Pong())

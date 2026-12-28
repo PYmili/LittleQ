@@ -1,7 +1,7 @@
 # LittleQ 技术选型文档
 
 > 适用仓库：`PYmili/LittleQ`（Python 后端 Agent）
-> 状态：M0 基线 · 关键信息核实日期：2026-12-28
+> 状态：M0 基线 + M1 Manager Agent 核心 · 关键信息核实日期：2026-12-28
 > 标注约定：**已核实** = 第 7 节列出可查来源；**待安装时确认** = 版本或行为需在 `uv sync` / 本机实测后固化；**待实测** = 有目标值但尚无本机数据。
 
 ## 1. 背景与项目边界
@@ -129,8 +129,8 @@ v1 非目标：多用户、云部署、账号体系、远程访问、移动端�
 |---|---|
 | Python 打包体积与冷启动 | 发行阶段用 PyInstaller `--onedir`；排除 torch/CUDA 等未用模块；KWS/ASR/VAD/TTS 与 sqlite-vec 懒加载；模型不进安装包；无语音模式下后端可独立启动 |
 | 端到端语音延迟 | 见下方延迟预算；音频分帧流式处理，ASR 最终结果一确定立即请求 LLM，回复按句切分流式送 TTS；M3 记录实测分布并校准 |
-| 工具执行安全 | 仅监听回环地址（`LITTLEQ_HOST` 仅允许 `127.0.0.1` / `::1` / `localhost`）；`LITTLEQ_AUTH_TOKEN` 未配置时每次启动随机生成，校验失败以 `4401` 断开；关闭 uvicorn access log，避免 query 中的 token 写入日志；`confirm` / `dangerous` 必须经 `confirm_response` 批准，`dangerous` 附加醒目提示、不自动重试；参数 Pydantic 校验，命令/路径限制在白名单与工作目录内；支持 `cancel` 与超时；执行写审计日志；情感状态不参与权限判定 |
-| 云端 LLM 成本 | 聊天历史按窗口裁剪 + 摘要压缩；记忆只注入检索到的 top-k；记录 token 用量并设上限；`LITTLEQ_AI_BASE_URL` 可切到本地 Ollama 作为离线/省钱备选 |
+| 工具执行安全 | 仅监听回环地址（`LITTLEQ_HOST` 仅允许 `127.0.0.1` / `::1` / `localhost`）；`LITTLEQ_AUTH_TOKEN` 未配置时每次启动随机生成，校验失败以 `4401` 断开；关闭 `uvicorn.access` 访问日志并用过滤器对所有日志脱敏；`confirm` / `dangerous` 必须经 `confirm_response` 批准；`delegate_task` 未确认不启动 Worker，任务绑定 `session_id`，`cancel`/断线/应用关闭会终止该会话运行中的 Worker 进程树；Worker 子进程剔除 `LITTLEQ_*` 与 GitHub token 环境变量；工具参数经 Pydantic 校验；工作目录解析为绝对路径并展示在确认请求中（暂无目录白名单）；Claude Worker 默认 `--permission-mode acceptEdits`、`--permission-prompts none`、`--max-budget-usd 5`（均可配置）；支持超时；情感状态不参与权限判定 |
+| 云端 LLM 成本 | 聊天历史按窗口裁剪 + 摘要压缩（M2 记忆接入前会话历史暂存内存且未裁剪）；记忆只注入检索到的 top-k；记录 token 用量并设上限；Claude Worker 默认 `--max-budget-usd 5`；`LITTLEQ_AI_BASE_URL` 可切到本地 Ollama 作为离线/省钱备选 |
 | 模型文件体积与分发 | 模型清单（名称、大小、SHA256）写入配置，首次启用语音时下载到 `LITTLEQ_DATA_DIR/models/`；不提交 git，CI 不下载大模型；缺失时自动退回纯文本模式 |
 | edge-tts 非官方接口可能失效 | 仅作 MVP；定义 `TTSEngine` 接口，失效时降级为本地 CosyVoice/GPT-SoVITS 或仅文本输出 |
 | 语音通道与协议 v1 的空白 | protocol v1 只定义了 `asr_partial` / `asr_final` / `state` 等事件，未定义音频帧。倾向由 Python 侧用 sounddevice 直接采集与播放，协议只传事件与文本（与 v1 现状一致）；若改由 Electron 采集/播放，须先在 `docs/protocol.md` 新增事件并三处同步（待确认） |
@@ -151,8 +151,8 @@ v1 非目标：多用户、云部署、账号体系、远程访问、移动端�
 
 | 阶段 | 内容 | 验收标准（一句话） |
 |---|---|---|
-| M0 骨架 [当前] | FastAPI + Uvicorn、WS 握手与 `ready`、`ping`/`pong`、token 校验 `4401`、`GET /health`、配置加载、SQLite 占位、工具权限枚举与情感模型占位、协议 Pydantic 模型 | 正确 token 连接即收到 `ready` 且 `ping` 得 `pong`，错误 token 被 `4401` 关闭，未知 `type` 回 `unsupported_message` 且连接不断 |
-| M1 Agent 内核与权限 | ManagerAgent（pydantic-ai）、本机 `claude` CLI Worker 子进程编排（派发/等待/查询/取消/超时）、`delegate_task` 确认流、`cancel` | 一次文本对话流式结束于 `done`，未确认的 `delegate_task` 绝不启动 Worker，`cancel` 能中断挂起或运行中的轮次并回到 `idle` |
+| M0 骨架 [已完成] | FastAPI + Uvicorn、WS 握手与 `ready`、`ping`/`pong`、token 校验 `4401`、`GET /health`、配置加载、SQLite 占位、工具权限枚举与情感模型占位、协议 Pydantic 模型 | 正确 token 连接即收到 `ready` 且 `ping` 得 `pong`，错误 token 被 `4401` 关闭，未知 `type` 回 `unsupported_message` 且连接不断 |
+| M1 Agent 内核与权限 [当前] | ManagerAgent（pydantic-ai）、本机 `claude` CLI Worker 子进程编排（派发/等待/查询/取消/超时）、`delegate_task` 确认流、`cancel` | 一次文本对话流式结束于 `done`，未确认的 `delegate_task` 绝不启动 Worker，`cancel` 能中断挂起或运行中的轮次并回到 `idle` |
 | M2 记忆 | 会话持久化、事实/画像/摘要抽取、sqlite-vec 检索与注入、开关控制 | 重启后仍能检索到已存事实并注入下一轮提示词，关闭记忆开关后无注入影响 |
 | M3 语音 | KWS「小Q」、silero-vad、SenseVoice ASR、edge-tts 播放、`asr_partial` / `asr_final` 与状态流转 | 语音说「小Q」唤醒后完成一次任务并语音回放，本机实测唤醒 <300ms、首包音频 <2s 并留档数据 |
 | M4 情感与主动性 | 情感状态机随事件更新并注入提示词；可选主动提醒/空闲问候（可配置关闭） | `emotion` 事件随交互变化并改变回复语气，主动行为可关闭且不影响任何权限判定 |

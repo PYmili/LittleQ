@@ -86,7 +86,9 @@ Manager 工具与权限：
 | `wait_task(task_id, timeout_seconds?)` | safe | 等待任务结束或超时 |
 | `cancel_task(task_id)` | safe | 终止 Worker 进程树并标记取消 |
 
-> Worker 默认以 `--permission-mode acceptEdits`、`--no-session-persistence` 运行，工作目录默认是用户主目录（也可由模型指定）；任务输出只保留尾部 `LITTLEQ_MAX_OUTPUT_CHARS` 个字符。`delegate_task` 在执行前一定会向客户端发送 `confirm_request`，用户拒绝则不启动进程。
+> Worker 默认以 `--permission-mode acceptEdits`、`--permission-prompts none`、`--max-budget-usd 5`、`--no-session-persistence` 运行（权限模式与预算分别由 `LITTLEQ_CLAUDE_PERMISSION_MODE`、`LITTLEQ_CLAUDE_MAX_BUDGET_USD` 配置）。`acceptEdits` 会自动批准文件编辑，需要额外授权的工具（如部分命令）会被自动拒绝而不会阻塞；如确需放开可在确认风险后改为 `bypassPermissions`。任务文本经 stdin 传入 Worker，子进程环境会剔除 `LITTLEQ_*` 与 GitHub token；工作目录解析为绝对路径并默认是用户主目录，任务输出只保留尾部 `LITTLEQ_MAX_OUTPUT_CHARS` 个字符。
+>
+> `delegate_task` 在执行前一定会向客户端发送 `confirm_request`，用户拒绝则不启动进程；`cancel` 或连接断开/服务关闭会终止该会话运行中的 Worker 进程树。
 
 ### 测试与代码检查
 
@@ -140,6 +142,8 @@ uv run ruff format --check .
 | `LITTLEQ_WORKER_TIMEOUT_SECONDS` | `600` | 单个 Worker 任务默认超时（秒） |
 | `LITTLEQ_MAX_WORKER_TASKS` | `4` | 同时运行的 Worker 任务上限 |
 | `LITTLEQ_MAX_OUTPUT_CHARS` | `8000` | Worker 输出尾部保留字符数 |
+| `LITTLEQ_CLAUDE_PERMISSION_MODE` | `acceptEdits` | Claude Worker 权限模式 |
+| `LITTLEQ_CLAUDE_MAX_BUDGET_USD` | `5` | Claude Worker 单任务预算上限（美元，`0` 不限制） |
 | `LITTLEQ_LOG_LEVEL` | `INFO` | 日志级别 |
 
 ## 许可证

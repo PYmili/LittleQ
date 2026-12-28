@@ -1,19 +1,36 @@
+import logging
+from contextlib import asynccontextmanager, suppress
+
 from fastapi import FastAPI
 
 from littleq import __version__
+from littleq.agent.factory import create_agent
 from littleq.agent.service import AgentService
 from littleq.config import Settings
 from littleq.server.ws import create_ws_router
 
+logger = logging.getLogger(__name__)
+
 
 def create_app(settings: Settings | None = None, agent: AgentService | None = None) -> FastAPI:
     settings = settings or Settings()
-    app = FastAPI(title="LittleQ", version=__version__)
+    agent_service = agent or create_agent(settings)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        yield
+        shutdown = getattr(app.state.agent, "shutdown", None)
+        if callable(shutdown):
+            with suppress(Exception):
+                await shutdown()
+
+    app = FastAPI(title="LittleQ", version=__version__, lifespan=lifespan)
     app.state.settings = settings
+    app.state.agent = agent_service
 
     @app.get("/health")
     async def health() -> dict[str, str]:
         return {"status": "ok", "version": __version__}
 
-    app.include_router(create_ws_router(settings, agent))
+    app.include_router(create_ws_router(settings, agent_service))
     return app

@@ -1,23 +1,22 @@
 import asyncio
 import json
 import sys
+import time
 from pathlib import Path
 
+import psutil
 import pytest
 from fastapi.testclient import TestClient
-from pydantic_ai import models
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 
 from littleq.agent.factory import create_agent
-from littleq.agent.manager import ManagerAgent
+from littleq.agent.manager import ManagerAgent, _summarize_tool_result
 from littleq.agent.service import PlaceholderAgent
 from littleq.config import Settings
 from littleq.protocol import Token, ToolCall, ToolResult
 from littleq.server.app import create_app
 from littleq.workers.manager import WorkerManager
 from littleq.workers.spec import WorkerSpec
-
-models.ALLOW_MODEL_REQUESTS = False
 
 
 def _tool_returns(messages) -> list:
@@ -285,6 +284,149 @@ def test_ws_manager_cancel_while_waiting_confirmation(workdir, settings):
         websocket.send_json({"type": "ping"})
         assert websocket.receive_json() == {"type": "pong"}
     assert not marker.exists()
+
+
+def test_summarize_tool_result_marks_failures():
+    ok, summary, _ = _summarize_tool_result(
+        [{"type": "missing", "loc": ("task",), "msg": "Field required"}],
+        outcome="retried",
+    )
+    assert ok is False
+    assert "task" in summary
+    ok, summary, _ = _summarize_tool_result("Unknown tool: nope", outcome="failed")
+    assert ok is False
+    assert "Unknown tool" in summary
+    ok, summary, _ = _summarize_tool_result({"ok": False, "summary": "用户拒绝"}, outcome="success")
+    assert ok is False
+    assert summary == "用户拒绝"
+
+
+def test_manager_agent_tool_validation_and_unknown_tool_report_failure(workdir):
+    async def validation_model(messages, info: AgentInfo):
+        returns = _tool_returns(messages)
+        if not returns:
+            yield {
+                0: DeltaToolCall(
+                    "delegate_task",
+                    json.dumps({"worker": "fake"}),
+                    tool_call_id="call-invalid",
+                )
+            }
+        else:
+            assert returns[-1].outcome == "retried"
+            yield "参数有误"
+
+    async def unknown_tool_model(messages, info: AgentInfo):
+        returns = _tool_returns(messages)
+        if not returns:
+            yield {0: DeltaToolCall("no_such_tool", "{}", tool_call_id="call-unknown")}
+        else:
+            assert returns[-1].outcome != "success"
+            yield "工具不存在"
+
+    async def collect(model):
+        agent = ManagerAgent(FunctionModel(stream_function=model), WorkerManager([]))
+        return [event async for event in agent.chat("s-1", "测试", None)]
+
+    for model in (validation_model, unknown_tool_model):
+        events = asyncio.run(collect(model))
+        results = [event for event in events if isinstance(event, ToolResult)]
+        assert results, events
+        assert results[0].ok is False
+        assert results[0].summary
+        assert any(event.type == "token" for event in events)
+
+
+def _sleeping_worker(workdir: Path, pid_file: Path) -> WorkerSpec:
+    script = workdir / "sleep_worker.py"
+    script.write_text(
+        "import os\n"
+        "import sys\n"
+        "import time\n"
+        "from pathlib import Path\n"
+        "Path(sys.argv[1]).write_text(str(os.getpid()), encoding='utf-8')\n"
+        "print('started', flush=True)\n"
+        "time.sleep(60)\n",
+        encoding="utf-8",
+    )
+    return WorkerSpec(
+        name="fake",
+        description="sleeping fake worker",
+        command=sys.executable,
+        args=(str(script), str(pid_file)),
+    )
+
+
+def _wait_for_pid(pid_file: Path) -> int:
+    for _ in range(100):
+        if pid_file.exists() and pid_file.read_text(encoding="utf-8").strip():
+            return int(pid_file.read_text(encoding="utf-8").strip())
+        time.sleep(0.05)
+    raise AssertionError("worker pid file was not created")
+
+
+def _wait_pid_dead(pid: int) -> bool:
+    for _ in range(100):
+        if not psutil.pid_exists(pid):
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def _drive_to_waiting_worker(websocket, pid_file: Path) -> int:
+    websocket.send_json({"type": "chat", "session_id": "s-1", "text": "帮我执行一个长任务"})
+    while True:
+        event = websocket.receive_json()
+        if event["type"] == "confirm_request":
+            websocket.send_json(
+                {
+                    "type": "confirm_response",
+                    "session_id": "s-1",
+                    "call_id": event["call_id"],
+                    "approved": True,
+                }
+            )
+        if event["type"] == "tool_call" and event["name"] == "wait_task":
+            break
+    return _wait_for_pid(pid_file)
+
+
+def test_ws_cancel_running_worker_terminates_process(workdir, settings):
+    pid_file = workdir / "worker.pid"
+    manager = WorkerManager([_sleeping_worker(workdir, pid_file)], default_timeout_seconds=30)
+    agent = ManagerAgent(_manager_flow_model("fake", str(workdir)), manager)
+    client = TestClient(create_app(settings, agent=agent))
+
+    with client.websocket_connect(f"/ws?token={settings.token}") as websocket:
+        websocket.receive_json()
+        pid = _drive_to_waiting_worker(websocket, pid_file)
+        assert psutil.pid_exists(pid)
+
+        websocket.send_json({"type": "cancel", "session_id": "s-1"})
+        while True:
+            event = websocket.receive_json()
+            if event["type"] == "error":
+                break
+        assert event["code"] == "cancelled"
+        assert _wait_pid_dead(pid)
+        assert manager.active_count() == 0
+        websocket.send_json({"type": "ping"})
+        assert websocket.receive_json() == {"type": "pong"}
+
+
+def test_ws_disconnect_cancels_running_worker(workdir, settings):
+    pid_file = workdir / "worker.pid"
+    manager = WorkerManager([_sleeping_worker(workdir, pid_file)], default_timeout_seconds=30)
+    agent = ManagerAgent(_manager_flow_model("fake", str(workdir)), manager)
+    client = TestClient(create_app(settings, agent=agent))
+
+    with client.websocket_connect(f"/ws?token={settings.token}") as websocket:
+        websocket.receive_json()
+        pid = _drive_to_waiting_worker(websocket, pid_file)
+        assert psutil.pid_exists(pid)
+
+    assert _wait_pid_dead(pid)
+    assert manager.active_count() == 0
 
 
 def test_ws_manager_agent_end_to_end_confirmation(workdir, settings):

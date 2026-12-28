@@ -32,7 +32,10 @@ def create_manager_agent(
             )
         model = build_model(settings)
     manager = worker_manager or WorkerManager(
-        default_workers(),
+        default_workers(
+            permission_mode=settings.claude_permission_mode,
+            max_budget_usd=settings.claude_max_budget_usd,
+        ),
         default_timeout_seconds=settings.worker_timeout_seconds,
         max_output_chars=settings.max_output_chars,
         max_concurrent_tasks=settings.max_worker_tasks,

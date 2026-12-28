@@ -58,7 +58,7 @@ docs/
 - 服务只监听回环地址（`LITTLEQ_HOST` 仅允许 `127.0.0.1` / `::1` / `localhost`）；WebSocket 必须校验 token（`hmac.compare_digest`），失败以 `4401` 关闭；不要开启会打印 query string 的 access log（token 在 query 中）。
 - 每个工具必须声明权限等级：`safe`（直接执行）、`confirm`（执行但需提示）、`dangerous`（必须经用户确认）；工具执行层不得绕过权限检查。
 - Manager 的 `delegate_task` 必须先通过确认回调等待用户批准，未确认（或确认通道不可用）绝不启动 Worker 子进程；用户拒绝时返回 `ok=false`，不得绕过确认重试。
-- 本机 CLI Worker 在独立子进程运行；取消/超时必须终止整棵进程树并回收。
+- 本机 CLI Worker 在独立子进程运行（剔除 `LITTLEQ_*` 与 GitHub token 环境变量）；任务绑定 `session_id`，工具只能操作本会话任务；取消/超时/断线/服务关闭时必须终止运行中的进程树并回收。
 - 不把密钥、token 写入日志或提交到仓库。
 
 ## 依赖说明

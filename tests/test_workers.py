@@ -27,6 +27,9 @@ def main():
     elif mode == "fail":
         print("oops", file=sys.stderr, flush=True)
         sys.exit(3)
+    elif mode == "env":
+        print("LITTLEQ=" + ("yes" if os.environ.get("LITTLEQ_AUTH_TOKEN") else "no"), flush=True)
+        print("GITHUB=" + ("yes" if os.environ.get("GITHUB_TOKEN") else "no"), flush=True)
     elif mode == "sleep":
         time.sleep(60)
     elif mode == "sleeppid":
@@ -133,6 +136,7 @@ def test_worker_timeout_marks_timed_out(fake_script, workdir):
         result = await manager.wait(str(record["task_id"]), timeout_seconds=10)
         assert result["status"] == "timed_out"
         assert "timed out" in str(result["error"])
+        assert manager.active_count() == 0
         assert time.perf_counter() - started < 5
 
     asyncio.run(run())
@@ -240,7 +244,68 @@ def test_build_argv_substitutes_prompt_and_wraps_cmd(workdir):
         assert build_argv(cmd_spec, "x") == ["cmd.exe", "/c", str(cmd_path), "-p"]
 
 
-def test_claude_worker_spec_uses_stdin_prompt():
+def test_rejects_invalid_utf8_prompt(fake_script):
+    async def run():
+        manager = WorkerManager([_spec(fake_script, "fake", "echo")])
+        with pytest.raises(ValueError):
+            await manager.delegate("fake", "\ud800")
+
+    asyncio.run(run())
+
+
+def test_worker_does_not_inherit_backend_secrets(fake_script, workdir, monkeypatch):
+    monkeypatch.setenv("LITTLEQ_AUTH_TOKEN", "backend-secret")
+    monkeypatch.setenv("GITHUB_TOKEN", "github-secret")
+
+    async def run():
+        manager = WorkerManager([_spec(fake_script, "env", "env")])
+        record = await manager.delegate("env", "task", cwd=str(workdir))
+        result = await manager.wait(str(record["task_id"]), timeout_seconds=10)
+        assert result["status"] == "succeeded"
+        assert "LITTLEQ=no" in result["output"]
+        assert "GITHUB=no" in result["output"]
+
+    asyncio.run(run())
+
+
+def test_task_session_ownership_and_cancel_session(fake_script, workdir):
+    async def run():
+        manager = WorkerManager(
+            [
+                _spec(fake_script, "echo", "echo"),
+                _spec(fake_script, "sleep", "sleep"),
+            ],
+            default_timeout_seconds=30,
+        )
+        done = await manager.delegate("echo", "hello", cwd=str(workdir), session_id="s-1")
+        result = await manager.wait(str(done["task_id"]), timeout_seconds=10, session_id="s-1")
+        assert result["status"] == "succeeded"
+        with pytest.raises(KeyError):
+            manager.status(str(done["task_id"]), session_id="s-2")
+        with pytest.raises(KeyError):
+            await manager.wait(str(done["task_id"]), session_id="s-2")
+        with pytest.raises(KeyError):
+            await manager.cancel(str(done["task_id"]), session_id="s-2")
+
+        cancelled = await manager.cancel(str(done["task_id"]), session_id="s-1")
+        assert cancelled["status"] == "succeeded"
+
+        running = await manager.delegate("sleep", "wait", cwd=str(workdir), session_id="s-1")
+        other = await manager.delegate("sleep", "wait", cwd=str(workdir), session_id="s-2")
+        try:
+            await manager.cancel_session("s-1")
+            assert (
+                manager.status(str(running["task_id"]), session_id="s-1")["status"] == "cancelled"
+            )
+            assert manager.status(str(other["task_id"]), session_id="s-2")["status"] == "running"
+        finally:
+            await manager.cancel_all()
+        assert manager.active_count() == 0
+
+    asyncio.run(run())
+
+
+def test_claude_worker_spec_uses_safe_headless_defaults():
     spec = claude_worker_spec("C:/fake/claude.cmd")
     assert spec is not None
     assert spec.name == "claude"
@@ -251,6 +316,19 @@ def test_claude_worker_spec_uses_stdin_prompt():
         "text",
         "--permission-mode",
         "acceptEdits",
+        "--permission-prompts",
+        "none",
         "--no-session-persistence",
+        "--max-budget-usd",
+        "5",
     )
     assert "{prompt}" not in spec.args
+
+    custom = claude_worker_spec(
+        "C:/fake/claude.cmd",
+        permission_mode="bypassPermissions",
+        max_budget_usd=0,
+    )
+    assert custom is not None
+    assert "bypassPermissions" in custom.args
+    assert "--max-budget-usd" not in custom.args

@@ -11,6 +11,11 @@ from littleq.server.app import create_app
 TEST_TOKEN = "test-token"
 
 
+@pytest.fixture(autouse=True)
+def disable_real_model_requests(monkeypatch):
+    monkeypatch.setattr("pydantic_ai.models.ALLOW_MODEL_REQUESTS", False)
+
+
 @pytest.fixture
 def workdir() -> Iterator[Path]:
     with tempfile.TemporaryDirectory(prefix="littleq-test-") as path:

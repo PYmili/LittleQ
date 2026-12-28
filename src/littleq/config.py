@@ -27,6 +27,15 @@ class Settings(BaseSettings):
     worker_timeout_seconds: int = Field(default=600, gt=0)
     max_worker_tasks: int = Field(default=4, gt=0)
     max_output_chars: int = Field(default=8000, gt=0)
+    claude_permission_mode: Literal[
+        "acceptEdits",
+        "auto",
+        "bypassPermissions",
+        "manual",
+        "dontAsk",
+        "plan",
+    ] = "acceptEdits"
+    claude_max_budget_usd: float = Field(default=5.0, ge=0)
     log_level: str = "INFO"
 
     @field_validator("host", mode="after")

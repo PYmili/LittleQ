@@ -38,6 +38,7 @@ class TaskRecord:
     cwd: str
     status: TaskStatus
     started_at: str
+    session_id: str | None = None
     finished_at: str | None = None
     exit_code: int | None = None
     output: str = ""

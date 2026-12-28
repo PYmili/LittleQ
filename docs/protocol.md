@@ -65,6 +65,7 @@ ws://127.0.0.1:8765/ws?token=<auth_token>
 
 - 同一 `session_id` 同一时刻只处理一轮对话；同一连接上的不同 `session_id` 可并行。
 - 需要用户确认的工具调用会先发送 `tool_call(permission="confirm")`，再发送与 `tool_call.call_id` 相同的 `confirm_request`；收到对应 `confirm_response` 之前该工具保持挂起。期间收到 `cancel` 会中止挂起并走取消终止流程。
+- `cancel`、连接断开或服务关闭时，服务端会终止该会话由 Manager 派发的运行中本地 Worker 任务。
 - 正常结束：`state(idle)` → `done`。
 - 失败结束：`state(idle)` → `error(code="internal_error")`。
 - 被取消：`state(idle)` → `error(code="cancelled")`。
