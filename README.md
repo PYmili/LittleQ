@@ -202,6 +202,7 @@ uv run ruff format --check .
 | `LITTLEQ_AI_API_KEY` | 空 | 模型 API Key（OpenAI 兼容） |
 | `LITTLEQ_AI_BASE_URL` | `https://api.deepseek.com/v1` | 模型服务地址 |
 | `LITTLEQ_AI_MODEL` | `deepseek-chat` | 模型名称 |
+| `LITTLEQ_AGENT_MAX_REQUESTS` | `120` | 每轮对话 Manager 与全部子 Agent 共享的模型请求上限（>0）；命中后本轮以 `usage_limit_exceeded` 暂停并保留进度 |
 | `LITTLEQ_WORKER_TIMEOUT_SECONDS` | `600` | 单个 Worker 任务默认超时（秒） |
 | `LITTLEQ_MAX_WORKER_TASKS` | `4` | 同时运行的 Worker 任务上限 |
 | `LITTLEQ_MAX_OUTPUT_CHARS` | `8000` | Worker 输出尾部保留字符数 |

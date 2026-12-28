@@ -121,7 +121,8 @@ LittleQ（小Q）是一个运行在用户本机上的个人 AI Agent 后端：
 - 消费者（`chat()` 异步生成器）先 `yield state(thinking)`，随后循环从 `_EventChannel` 取事件并 yield 给 WebSocket。
 - 生产者任务迭代 `Agent.run_stream_events(...)`（pydantic-ai v2），将模型/工具事件映射为协议事件写入通道，并更新会话消息历史。
 - `_EventChannel.emit(event)` 把事件放入队列并等待消费者**确认已投递**后才返回；这保证事件严格按序且嵌套工具事件在确认请求之前送达。
-- 生产者结束 → 通道 `finish` → 消费者发 `state(idle)` + `done`；异常 → 消费者发 `state(idle)` + `error(internal_error)`；取消/提前关闭 → 清理生产者并 `cancel_session` 关闭该会话 Worker。
+- 生产者以 `UsageLimits(request_limit=LITTLEQ_AGENT_MAX_REQUESTS)` 运行 Manager，子 Agent 共享 `ctx.usage` 与 `ctx.usage_limits`；命中上限时用 `capture_run_messages()` 保存本轮消息到会话历史，再以 `error(code="usage_limit_exceeded")` 发中文指引。
+- 生产者结束 → 通道 `finish` → 消费者发 `state(idle)` + `done`；异常 → 消费者发 `state(idle)` + `error(internal_error)`；达到请求上限 → `state(idle)` + `error(usage_limit_exceeded)`（保留本轮进度）；取消/提前关闭 → 清理生产者并 `cancel_session` 关闭该会话 Worker。
 
 映射关系：
 
@@ -194,7 +195,7 @@ Manager 是唯一直接面向用户和协议的 Agent，它通过以下工具调
 
 - 子 Agent 每次调用都是独立的一次 `run()`，不继承 Manager 对话历史；Manager 负责把必要上下文写进工具参数。
 - 子 Agent 失败（模型异常、输出校验失败）只让对应工具返回 `{ok:false, summary}`，不拖垮整轮对话；情感状态不变更。
-- 子 Agent 调用尽量透传 `usage=ctx.usage` 以汇总用量；Developer 内部嵌套 Safety 审查也透传父 `ctx.usage`。
+- 子 Agent 调用同时透传 `usage=ctx.usage` 与 `usage_limits=ctx.usage_limits`，与 Manager 共享同一轮 `LITTLEQ_AGENT_MAX_REQUESTS`（默认 120）预算；命中上限时 Manager 以 `usage_limit_exceeded` 结束本轮并保留历史（下一轮可回复“继续”），子 Agent 工具与 Safety 审查返回中文上限说明（Safety 保持 fail-closed）。每轮 `chat` 重新计数预算。Developer 内部嵌套 Safety 审查也透传父 `ctx.usage`。
 
 ### 6.3 安全门（Safety Agent + 用户确认）
 

@@ -52,6 +52,7 @@ def create_manager_agent(
         manager,
         team=team,
         max_output_chars=settings.max_output_chars,
+        max_requests=settings.agent_max_requests,
     )
 
 

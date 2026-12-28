@@ -59,16 +59,19 @@ ws://127.0.0.1:8765/ws?token=<auth_token>
 | `invalid_message` | 非法 JSON、非文本帧、缺少/非法字段 |
 | `unsupported_message` | 未知的客户端消息 `type`（含非字符串 `type`） |
 | `internal_error` | Agent 执行异常，本轮终止 |
+| `usage_limit_exceeded` | 本轮模型请求达到上限，任务暂停并保留进度（可回复“继续”），本轮终止 |
 | `cancelled` | 本轮被 `cancel` 或同会话新 `chat` 取消，本轮终止 |
 
 ## 轮次语义
 
 - 同一 `session_id` 同一时刻只处理一轮对话；同一连接上的不同 `session_id` 可并行。
+- 每轮对话的模型请求上限为 `LITTLEQ_AGENT_MAX_REQUESTS`（默认 `120`），由 Manager 与所有子 Agent 共享；上限按轮次重新计数。
 - `permission` 为 `confirm` 或 `dangerous` 的工具调用会先发送 `tool_call`，再发送与 `tool_call.call_id` 相同的 `confirm_request`；收到对应 `confirm_response` 之前该工具保持挂起。期间收到 `cancel` 会中止挂起并走取消终止流程。
 - `confirm_request` 没有内置超时：客户端长时间不响应时该轮次保持等待，直到收到对应的 `confirm_response`、`cancel` 或连接断开。
 - `cancel`、连接断开或服务关闭时，服务端会终止该会话由 Manager 派发的运行中本地 Worker 任务。
 - 正常结束：`state(idle)` → `done`。
 - 失败结束：`state(idle)` → `error(code="internal_error")`。
+- 达到请求上限：`state(idle)` → `error(code="usage_limit_exceeded")`；服务端保存本轮已完成的消息（含工具结果），下一轮可回复“继续”接着做，并取消该会话运行中的 Worker 任务。
 - 被取消：`state(idle)` → `error(code="cancelled")`。
 - `done` 与带 `session_id` 的 `error` 互斥，每个已开始的轮次恰好以其中之一结束。
 - `cancel` 或同会话新 `chat` 触发的取消等待旧任务结束后再发送终止事件，之后才发送新轮次的事件。
@@ -97,6 +100,7 @@ state(thinking) → emotion(...) → [tool_call → (confirm_request → confirm
 {"type":"state","session_id":"s-1","state":"idle"}
 {"type":"done","session_id":"s-1","message_id":"9c0b6c5a-..."}
 {"type":"error","session_id":"s-1","code":"internal_error","message":"model request failed"}
+{"type":"error","session_id":"s-1","code":"usage_limit_exceeded","message":"已达到本轮模型请求上限（120 次），任务已暂停并保留当前进度。请回复“继续”接着做，或调大 LITTLEQ_AGENT_MAX_REQUESTS 后重试。"}
 {"type":"error","session_id":"s-1","code":"cancelled","message":"turn cancelled"}
 ```
 
@@ -116,7 +120,7 @@ S→C state(idle)
 S→C done
 ```
 
-- 错误终止：`state(idle)` → `error(code="internal_error" | "cancelled")`；`done` 与带 `session_id` 的 `error` 互斥。
+- 错误终止：`state(idle)` → `error(code="internal_error" | "usage_limit_exceeded" | "cancelled")`；`done` 与带 `session_id` 的 `error` 互斥。
 - 消息字段以 `src/littleq/protocol.py` 的 Pydantic 模型为准；新增/修改字段属于协议变更，按 `AGENTS.md` 的四步同步。
 
 ## 约定

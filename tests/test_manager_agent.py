@@ -208,8 +208,11 @@ def test_factory_always_creates_manager_agent(settings):
         _env_file=None,
         ai_api_key="sk-test",
         data_dir=settings.data_dir,
+        agent_max_requests=77,
     )
-    assert isinstance(create_agent(manager_settings), ManagerAgent)
+    agent = create_agent(manager_settings)
+    assert isinstance(agent, ManagerAgent)
+    assert agent._max_requests == 77
 
     with pytest.raises(ValueError, match="LITTLEQ_AI_API_KEY"):
         create_agent(Settings(_env_file=None, data_dir=settings.data_dir))

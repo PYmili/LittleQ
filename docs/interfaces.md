@@ -67,7 +67,7 @@ uv run littleq        # 读取 .env / LITTLEQ_* 环境变量，启动 FastAPI + 
 | `done` | `session_id`, `message_id` | 本轮正常结束标识（与带 `session_id` 的 `error` 互斥） |
 | `error` | `session_id?`, `code`, `message` | 错误；带 `session_id` 表示该轮次终止 |
 
-错误码：`invalid_message`（非法 JSON/非文本帧/字段校验失败）、`unsupported_message`（未知或非字符串 `type`）、`internal_error`（Agent 异常终止本轮）、`cancelled`（本轮被取消）。
+错误码：`invalid_message`（非法 JSON/非文本帧/字段校验失败）、`unsupported_message`（未知或非字符串 `type`）、`internal_error`（Agent 异常终止本轮）、`usage_limit_exceeded`（本轮模型请求达到 `LITTLEQ_AGENT_MAX_REQUESTS` 上限，暂停并保留进度）、`cancelled`（本轮被取消）。
 
 **嵌套工具约定**：子 Agent（Developer / MCP）内部工具同样以 `tool_call` / `tool_result` / `confirm_request` 呈现，`call_id` 为 `<父 call_id>:<子 call_id>`，避免与父调用冲突；顺序保持 `tool_call → confirm_request → tool_result`。完整示例见 [protocol.md](./protocol.md)。
 
@@ -101,6 +101,7 @@ uv run littleq        # 读取 .env / LITTLEQ_* 环境变量，启动 FastAPI + 
 | `LITTLEQ_AI_API_KEY` | `ai_api_key` | 空 | 必填（有效 Key）；空或 `your-api-key` 启动报错 |
 | `LITTLEQ_AI_BASE_URL` | `ai_base_url` | `https://api.deepseek.com/v1` | OpenAI 兼容接口地址 |
 | `LITTLEQ_AI_MODEL` | `ai_model` | `deepseek-chat` | 模型名称 |
+| `LITTLEQ_AGENT_MAX_REQUESTS` | `agent_max_requests` | `120` | > 0；每轮用户消息内 Manager 与全部子 Agent 共享的模型请求上限；命中后以 `error(code="usage_limit_exceeded")` 结束本轮并保留会话历史 |
 | `LITTLEQ_WORKER_TIMEOUT_SECONDS` | `worker_timeout_seconds` | `600` | > 0；Worker 任务默认超时（秒） |
 | `LITTLEQ_MAX_WORKER_TASKS` | `max_worker_tasks` | `4` | > 0；并发 CLI Worker 任务上限 |
 | `LITTLEQ_MAX_OUTPUT_CHARS` | `max_output_chars` | `8000` | > 0；Worker/命令/文件读取/Developer 工具输出截断与读取上限 |
@@ -216,7 +217,7 @@ class AgentService(Protocol):
 - 运行时唯一实现：`ManagerAgent`；测试用协议桩位于 `tests/conftest.py::StubAgent`（不进入运行时代码）。
 - `littleq/agent/factory.py`：
   - `build_model(settings: Settings) -> OpenAIChatModel`：`OpenAICompatibleProvider("littleq", base_url=settings.ai_base_url, api_key=settings.ai_api_key)` + `OpenAIChatModel(settings.ai_model, provider=...)`。
-  - `create_manager_agent(settings, *, model=None, worker_manager=None, team=None) -> ManagerAgent`：`model=None` 时校验 Key 并 `build_model`；构造默认 `WorkerManager(default_workers(...), ...)` 与 `AgentTeam`（共享 model；`include_chrome_mcp=settings.chrome_devtools_mcp_enabled`；MCP 参数 `parse_mcp_args(settings.chrome_devtools_mcp_args)`）。
+  - `create_manager_agent(settings, *, model=None, worker_manager=None, team=None) -> ManagerAgent`：`model=None` 时校验 Key 并 `build_model`；构造默认 `WorkerManager(default_workers(...), ...)` 与 `AgentTeam`（共享 model；`include_chrome_mcp=settings.chrome_devtools_mcp_enabled`；MCP 参数 `parse_mcp_args(settings.chrome_devtools_mcp_args)`）；以 `max_output_chars=settings.max_output_chars`、`max_requests=settings.agent_max_requests` 构造 `ManagerAgent`。
   - `create_agent(settings) -> AgentService`：恒等于 `create_manager_agent(settings)`。
 
 ### 4.2 ManagerAgent 与事件映射
@@ -238,17 +239,19 @@ class ManagerDeps:
 
 class ManagerAgent:
     def __init__(self, model: Any, worker_manager: WorkerManager, *,
-                 team: AgentTeam | None = None, max_output_chars: int = 8000) -> None: ...
+                 team: AgentTeam | None = None, max_output_chars: int = 8000,
+                 max_requests: int = 120) -> None: ...
     async def close_sessions(self, session_ids: set[str]) -> None: ...
     async def shutdown(self) -> None: ...
     async def chat(self, session_id: str, text: str,
                    confirm: ConfirmFn | None = None) -> AsyncIterator[ServerEvent]: ...
 ```
 
-- 每个 `session_id` 持有独立 `asyncio.Lock`（串行轮次）、`_history: list[ModelMessage]`（以 pydantic-ai `all_messages()` 更新）、`_emotions: EmotionState`。
+- 每个 `session_id` 持有独立 `asyncio.Lock`（串行轮次）、`_history: list[ModelMessage]`（成功时以 pydantic-ai `all_messages()` 更新；命中请求上限时以 `capture_run_messages()` 捕获的本轮消息更新以保留进度）、`_emotions: EmotionState`。
+- 每轮以 `UsageLimits(request_limit=max_requests)` 运行 Manager；子 Agent 共享 `usage=ctx.usage` 与 `usage_limits=ctx.usage_limits`，共用同一轮预算。
 - 工具事件映射：`FunctionToolCallEvent` → `ToolCall`（`permission` 查 `TOOL_PERMISSIONS`，未知默认 `DANGEROUS`）；`FunctionToolResultEvent` → `ToolResult`（`_summarize_tool_result(content, outcome)`；`outcome != "success"` 或返回 dict `ok=false` 则 `ok=false`）；文本增量 → `Token`；`AgentRunResultEvent` → 更新历史/补发无增量时的最终文本。
 - 事件通道：`_EventChannel.emit(event)` 阻塞直到消费者已处理并投递；`ordered_confirm` 先等对应 `tool_call` 投递再调用原始 `confirm`；`analyze_emotion` 与 `delegate_developer` 也使用 `wait_tool_call_sent`。
-- 轮次结束语义：成功 → `state(idle)` + `done`；异常 → `state(idle)` + `error(code="internal_error")`；取消/提前关闭/连接断线 → 清理生产者与 `cancel_session`。`close_sessions`/`shutdown` 只清理 Worker 任务，不清空 `_history`/`_emotions`。
+- 轮次结束语义：成功 → `state(idle)` + `done`；异常 → `state(idle)` + `error(code="internal_error")`；达到请求上限 → `state(idle)` + `error(code="usage_limit_exceeded", message=中文指引)`（保留本轮历史，可用“继续”续跑）；取消/提前关闭/连接断线 → 清理生产者与 `cancel_session`。`close_sessions`/`shutdown` 只清理 Worker 任务，不清空 `_history`/`_emotions`。
 
 ### 4.3 AgentTeam 与结构化输出
 

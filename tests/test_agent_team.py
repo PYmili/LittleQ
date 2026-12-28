@@ -14,6 +14,7 @@ from littleq.agent.team import AgentTeam, TeamModels, build_agent_team, build_sa
 from littleq.config import Settings
 from littleq.protocol import (
     Emotion,
+    Error,
     Token,
     ToolCall,
     ToolResult,
@@ -758,3 +759,162 @@ def test_should_relay_ws_nested_developer_confirm_flow(workdir, settings):
     assert nested_call_index < confirm_index
     assert events[-1]["type"] == "done"
     assert "".join(e["text"] for e in events if e["type"] == "token") == "网页端写文件完成"
+
+
+def test_should_stop_with_usage_limit_error_and_resume_from_saved_history_when_limit_reached():
+    seen: list[list] = []
+
+    async def manager_stream(messages, info: AgentInfo):
+        seen.append(list(messages))
+        returns = _tool_returns(messages)
+        if len(returns) < 2:
+            yield {
+                0: DeltaToolCall(
+                    "list_workers",
+                    "{}",
+                    tool_call_id=f"call-{len(returns)}",
+                )
+            }
+        else:
+            yield "继续完成"
+
+    agent = ManagerAgent(
+        FunctionModel(stream_function=manager_stream),
+        WorkerManager([]),
+        max_requests=2,
+    )
+
+    async def run(text: str):
+        return [event async for event in agent.chat("s-1", text, None)]
+
+    first = asyncio.run(run("开始"))
+    errors = [event for event in first if isinstance(event, Error)]
+    assert len(errors) == 1
+    assert errors[0].code == "usage_limit_exceeded"
+    assert "2" in errors[0].message
+    assert "继续" in errors[0].message
+    assert "pydantic.dev" not in errors[0].message
+    assert first[-2].type == "state" and first[-2].state.value == "idle"
+    assert not any(event.type == "done" for event in first)
+    assert len([event for event in first if isinstance(event, ToolResult)]) == 2
+
+    second = asyncio.run(run("继续"))
+    assert len(_tool_returns(seen[-1])) == 2
+    assert "".join(event.text for event in second if isinstance(event, Token)) == "继续完成"
+    assert second[-1].type == "done"
+
+
+def test_should_share_manager_request_limit_with_subagent_when_limited():
+    team = _team()
+    manager_model = _manager_model(
+        [("analyze_emotion", {"user_text": "今天好累"})],
+        "不会到达",
+    )
+    agent = ManagerAgent(manager_model, WorkerManager([]), team=team, max_requests=1)
+
+    async def run():
+        return [event async for event in agent.chat("s-1", "今天好累", None)]
+
+    events = asyncio.run(run())
+    results = [event for event in events if isinstance(event, ToolResult)]
+    assert results[0].ok is False
+    assert "（1 次）" in results[0].summary
+    assert "pydantic.dev" not in results[0].summary
+    errors = [event for event in events if isinstance(event, Error)]
+    assert len(errors) == 1
+    assert errors[0].code == "usage_limit_exceeded"
+    assert events[-1].type == "error"
+
+
+def test_should_fail_closed_when_safety_review_reaches_request_limit(workdir):
+    marker = workdir / "ran.marker"
+    team = _team()
+    worker_manager = WorkerManager([_fake_worker(workdir, marker)], default_timeout_seconds=10)
+    manager_model = _manager_model(
+        [("delegate_task", {"worker": "fake", "task": "say hi", "cwd": str(workdir)})],
+        "不会到达",
+    )
+    agent = ManagerAgent(manager_model, worker_manager, team=team, max_requests=1)
+    confirm_calls: list[str] = []
+
+    async def approve(call_id, tool, description, arguments):
+        confirm_calls.append(tool)
+        return True
+
+    async def run():
+        return [event async for event in agent.chat("s-1", "帮我执行", approve)]
+
+    events = asyncio.run(run())
+    assert confirm_calls == []
+    assert not marker.exists()
+    results = [event for event in events if isinstance(event, ToolResult)]
+    assert results[0].ok is False
+    assert "安全审查不可用" in results[0].summary
+    errors = [event for event in events if isinstance(event, Error)]
+    assert len(errors) == 1
+    assert errors[0].code == "usage_limit_exceeded"
+
+
+def test_should_reject_non_positive_max_requests():
+    with pytest.raises(ValueError, match="max_requests"):
+        ManagerAgent(_manager_model([]), WorkerManager([]), max_requests=0)
+
+
+def test_should_keep_manager_history_without_subagent_messages_when_limit_hit_after_subagent():
+    team = _team(
+        emotion=_structured_model(
+            {
+                "user_emotion": "疲惫",
+                "littleq_mood": "concerned",
+                "energy_delta": -0.1,
+                "affinity_delta": 0.05,
+                "guidance": "先共情",
+            }
+        )
+    )
+    seen: list[list] = []
+
+    async def manager_stream(messages, info: AgentInfo):
+        seen.append(list(messages))
+        returns = _tool_returns(messages)
+        if not returns:
+            yield {
+                0: DeltaToolCall(
+                    "analyze_emotion",
+                    json.dumps({"user_text": "今天好累"}, ensure_ascii=False),
+                    tool_call_id="call-emotion",
+                )
+            }
+        else:
+            yield "已恢复"
+
+    agent = ManagerAgent(
+        FunctionModel(stream_function=manager_stream),
+        WorkerManager([]),
+        team=team,
+        max_requests=2,
+    )
+
+    async def run(text: str):
+        return [event async for event in agent.chat("s-1", text, None)]
+
+    first = asyncio.run(run("今天好累"))
+    assert len([event for event in first if isinstance(event, Emotion)]) == 1
+    results = [event for event in first if isinstance(event, ToolResult)]
+    assert results and results[0].ok is True
+    errors = [event for event in first if isinstance(event, Error)]
+    assert len(errors) == 1
+    assert errors[0].code == "usage_limit_exceeded"
+
+    second = asyncio.run(run("继续"))
+    assert len(_tool_returns(seen[-1])) == 1
+    user_prompts = [
+        str(getattr(part, "content", ""))
+        for message in seen[-1]
+        for part in getattr(message, "parts", [])
+        if getattr(part, "part_kind", "") == "user-prompt"
+    ]
+    assert user_prompts
+    assert all("小Q 当前情绪状态" not in text for text in user_prompts)
+    assert "".join(event.text for event in second if isinstance(event, Token)) == "已恢复"
+    assert second[-1].type == "done"
