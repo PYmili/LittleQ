@@ -149,4 +149,4 @@ docs/                   # 文档中心、系统设计、接口、协议、提示
 
 ## 8. 当前测试基线
 
-截至最近一次合并（PR #6 后）：`pytest -q` → **211 passed**；`ruff check .` / `ruff format --check .` 通过。提交前请以本地实际输出为准更新验收报告，不要在文档中复制未经验证的数字。
+截至最近一次合并（PR #7 后）：`pytest -q` → **218 passed**；`ruff check .` 与 `ruff format --check src tests` 通过（全仓 format 检查会扫描 `docs/*.md` 中的 Python 代码块，`docs/interfaces.md` 存在基线遗留的代码块排版差异）。提交前请以本地实际输出为准更新验收报告，不要在文档中复制未经验证的数字。

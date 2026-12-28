@@ -2,7 +2,8 @@
 
 > 分支：`feat/agent-usage-limits`
 > 基线：`main @ cc8e7f5`
-> 状态：验收通过，待合并（PR [#7](https://github.com/PYmili/LittleQ/pull/7)）
+> 状态：已合并（PR [#7](https://github.com/PYmili/LittleQ/pull/7)，merge commit `d779e8a`）
+> 结果：[验收报告](../reports/agent-usage-limits.md)
 
 ## 1. 目标
 

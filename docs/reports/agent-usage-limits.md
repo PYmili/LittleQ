@@ -1,7 +1,7 @@
 # Agent 模型请求上限与兜底 验收报告
 
 - 日期：2026-12-28
-- 分支：`feat/agent-usage-limits`（基线 `main @ cc8e7f5`，提交 `fd488a8`、`3117fee`；状态：验收通过，待合并，PR [#7](https://github.com/PYmili/LittleQ/pull/7)）
+- 分支：`feat/agent-usage-limits`（基线 `main @ cc8e7f5`，提交 `fd488a8`、`3117fee`、`55e6b80`、`f2d4ad2`；状态：已合并，PR [#7](https://github.com/PYmili/LittleQ/pull/7)，merge commit `d779e8a`）
 - 开发计划：[agent-usage-limits.md](../plans/agent-usage-limits.md)
 
 ## 问题根因
