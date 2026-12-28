@@ -21,7 +21,7 @@
 ## 测试与压测
 
 - `.venv/Scripts/python.exe -m ruff check .` → All checks passed
-- `.venv/Scripts/python.exe -m ruff format --check .` → 51 files already formatted
+- `.venv/Scripts/python.exe -m ruff format --check .` → 52 files already formatted
 - `.venv/Scripts/python.exe -m pytest -q` → **74 passed**（3.14s）
 - 既有基线：合并 PR #1 后 62 passed；新增 `tests/test_prompts.py` 12 项，全部通过
 - 说明：本机存在用户自行启动的 8765 端口 `littleq` 服务（占用 `littleq.exe`），`uv run` 因无法替换该可执行文件而失败，故验证改用虚拟环境 Python 直接执行；未触碰该用户进程
@@ -39,7 +39,7 @@
   - 测试缓存身份断言脆弱、缺少缺失/空文件与文件集合测试 → 改为统计资源读取次数验证缓存、新增 `_FakeDir` 缺失/空文件测试、新增 `.md` 文件集合与 `PromptName` 一致性测试、精简断言
   - 计划状态未更新/缺少验收报告 → 本报告与计划状态更新
   - nit：补充“你有感情/意识吗”的诚实口径；文档说明工具 docstring 属 API 元数据；修正 `mood`（枚举状态）与 Manager 模式情感注入现状描述
-- 同一审查代理复核：见“复核结论”（待补）
+- 同一审查代理复核（`0c0744c` 后）：**无剩余 blocker / major**，确认上述 minor/nit 修复到位；指出文档中 `clear_prompt_cache()` 热更新口径不准确（已改为需重启或在重建 `ManagerAgent` 前清缓存）与报告文件计数（已修正）两处非阻断问题，均已处理
 - 接受未改的 nit：`identity.md`/`emotion.md`/`manager.md` 与 `safety.md` 之间有少量安全表述复述，属于有意的层级强调，保留。
 
 ## 未验证 / 限制
@@ -47,7 +47,7 @@
 - 提示词对新模型实际行为的影响取决于所选模型与温度等参数，未使用真实云端模型做在线对比评估
 - 当前仅 `ManagerAgent` 注入提示词；`PlaceholderAgent` 不使用；`claude` CLI Worker 使用自身系统提示词
 - 动态情感状态注入（`emotion-state.md`）与记忆/语音相关提示词尚未实现，按 `docs/prompts.md` 规划留待 M2–M4
-- 提示词文件不支持热重载：修改后需重启服务或调用 `clear_prompt_cache()`
+- 提示词文件不支持热重载：修改后需重启服务（`clear_prompt_cache()` 仅在重建 `ManagerAgent` 前有效）
 
 ## 保留的未提交改动
 

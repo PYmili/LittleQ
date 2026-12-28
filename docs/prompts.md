@@ -44,14 +44,14 @@ partial = compose_prompt(PromptName.IDENTITY, PromptName.STYLE)
 # ManagerAgent 使用的完整系统提示词（组合结果缓存）
 instructions = build_manager_instructions()
 
-# 清除加载器与组合结果两层缓存（修改提示词文件后调用；当前不支持自动热重载）
+# 清除加载器与组合结果两层缓存（需在重建 ManagerAgent 前调用；运行中的 ManagerAgent 不会自动刷新）
 clear_prompt_cache()
 ```
 
 - 未知名称抛出 `ValueError("unknown prompt: ...")`；缺失或空文件分别抛出 `FileNotFoundError` / `ValueError`。
 - `compose_prompt()` 不传参数抛出 `ValueError`。
 - 组合时各文件内容用两个换行连接，不额外加分隔符。
-- `load_prompt` 与 `build_manager_instructions` 各自缓存：**修改 `.md` 后需要重启服务，或在进程内同时调用 `clear_prompt_cache()`**，只清其中一个缓存不够。
+- `_read_prompt` 与 `build_manager_instructions` 各自缓存：**修改 `.md` 后需要重启服务**（或在重建 `ManagerAgent` 之前同时调用 `clear_prompt_cache()`）；已创建的 `ManagerAgent` 在构造时已固化了 instructions 字符串，**不会自动热更新**。
 
 ## 当前运行时注入点
 
@@ -73,7 +73,7 @@ clear_prompt_cache()
 3. 在 `docs/prompts.md` 的「文件地图」表中登记职责与加载时机。
 4. 在 `tests/test_prompts.py` 补充/更新测试（非空、关键内容、边界与顺序断言）。
 5. 运行 `uv run pytest -q`、`uv run ruff check .`、`uv run ruff format --check .`。
-6. 当前不支持热重载：修改 `.md` 后重启服务，或在进程内调用 `clear_prompt_cache()`；涉及安全的修改需在提交说明中写清理由，并经过独立审查。
+6. 当前不支持热重载：修改 `.md` 后需重启服务（或在重建 `ManagerAgent` 前调用 `clear_prompt_cache()`）；涉及安全的修改需在提交说明中写清理由，并经过独立审查。
 
 修改原则：
 
