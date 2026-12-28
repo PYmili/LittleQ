@@ -55,7 +55,7 @@ pydantic-ai 每次 `run` 的 `UsageLimits` 默认 `request_limit=50`。LittleQ �
   4. 上限提示与文档示例补充“并重启服务后重试”；
   5. 默认值统一为 `config.DEFAULT_AGENT_MAX_REQUESTS` 单一常量，并在配置测试中断言；
   6. 新增 Developer 内部嵌套 Safety 审查触顶的 fail-closed 回归测试。
-- 修复后复核：见下方“复核”记录。
+- 修复后复核（同一审查代理，只读 `git show 55e6b80`）：**无剩余 blocker/major，未引入新问题，结论可合并**；复跑 `pytest -q` → 218 passed、`ruff check .` 通过。
 
 ## 已知限制
 

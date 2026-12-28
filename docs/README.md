@@ -42,7 +42,7 @@
 | [multi-agent-orchestration](plans/multi-agent-orchestration.md) / [报告](reports/multi-agent-orchestration.md) | 已合并（PR #4） | 多 Agent 团队、Safety 审查 + 用户确认、文件/命令工具、chrome-devtools MCP |
 | [remove-agent-mode](plans/remove-agent-mode.md) / [报告](reports/remove-agent-mode.md) | 已合并（PR #5） | 移除 Agent Mode / 占位模式；Manager 始终作为大脑 |
 | [web-layout-redesign](plans/web-layout-redesign.md) / [报告](reports/web-layout-redesign.md) | 已合并（PR #6） | 网页端三栏工作台、平板抽屉、手机视图切换 |
-| [agent-usage-limits](plans/agent-usage-limits.md) / [报告](reports/agent-usage-limits.md) | 验收中（PR #7） | 配置 Agent 模型请求上限（默认 120）与命中兜底：共享预算、保留历史续跑、Safety fail-closed |
+| [agent-usage-limits](plans/agent-usage-limits.md) / [报告](reports/agent-usage-limits.md) | 验收通过，待合并（PR #7） | 配置 Agent 模型请求上限（默认 120）与命中兜底：共享预算、保留历史续跑、Safety fail-closed |
 
 ## 文档维护约定
 
