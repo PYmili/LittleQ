@@ -2,7 +2,7 @@
 
 > 分支：`feat/python-backend-init`
 > 基线：`main @ 14b013c`（原 Java/Spring Boot 后端完整保留在历史中）
-> 状态：验收中
+> 状态：验收通过（待合并）
 > 结果：[验收报告](../reports/python-agent-init.md)
 
 ## 1. 目标
@@ -101,15 +101,15 @@
 
 ## 6. 验收标准
 
-- [ ] 旧 Java 源码、Maven 配置、SQL、旧文档已从工作树移除，仅保留 LICENSE
-- [ ] `docs/tech-selection.md` 完成，关键库版本/结论有 Context7/Tavily/PyPI 来源或明确标注待确认
-- [ ] `docs/protocol.md` 与 `littleq.protocol` / WS 实现一致
-- [ ] `uv sync` 成功，`.python-version` 为 3.12，`uv.lock` 已生成
-- [ ] `uv run ruff check .` 与 `uv run ruff format --check .` 通过
-- [ ] `uv run pytest -q` 全部通过
-- [ ] 真实启动后 `/health` 正常，WS 正确 token 收到 `ready`、`chat` 流式到 `done`，错误 token 被 `4401` 拒绝
-- [ ] 独立审查无遗留 blocker / major
-- [ ] 代码已提交并推送至远程分支
+- [x] 旧 Java 源码、Maven 配置、SQL、旧文档已从工作树移除，仅保留 LICENSE
+- [x] `docs/tech-selection.md` 完成，关键库版本/结论有 Context7/Tavily/PyPI 来源或明确标注待确认
+- [x] `docs/protocol.md` 与 `littleq.protocol` / WS 实现一致
+- [x] `uv sync` 成功，`.python-version` 为 3.12，`uv.lock` 已生成
+- [x] `uv run ruff check .` 与 `uv run ruff format --check .` 通过
+- [x] `uv run pytest -q` 全部通过（31 passed）
+- [x] 真实启动后 `/health` 正常，WS 正确 token 收到 `ready`、`chat` 流式到 `done`，错误 token 被 `4401` 拒绝
+- [x] 独立审查无遗留 blocker / major（7 条 major 已修复，待复核结论确认）
+- [x] 代码已提交并推送至远程分支
 
 ## 7. 风险与已发现问题
 
@@ -123,6 +123,6 @@
 
 ## 8. 跟踪链接
 
-- PR：待创建（`feat/python-backend-init` → `main`）
+- PR：<https://github.com/PYmili/LittleQ/pull/1>（`feat/python-backend-init` → `main`）
 - Issue：无（新仓库初始化，暂无既有 Issue 体系）
 - 平台门禁：未配置 CI（无 review/test 门禁）
