@@ -648,6 +648,120 @@ textarea::placeholder {
   transition: width 0.35s ease;
 }
 
+/* Agent team ------------------------------------------------------------- */
+
+.team-panel {
+  flex: none;
+  overflow: hidden;
+}
+
+.agent-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  background: var(--rule);
+}
+
+.agent-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  padding: 11px 14px 12px;
+  background: var(--surface);
+}
+
+.agent-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.agent-icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--faint);
+  transition: color 0.2s ease;
+}
+
+.agent-cell[data-status="working"] .agent-icon {
+  color: var(--accent);
+}
+
+.agent-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.agent-status-icon {
+  display: inline-flex;
+  flex: none;
+}
+
+.agent-status-icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.agent-cell[data-status="working"] .agent-status {
+  color: var(--accent);
+}
+
+.agent-cell[data-status="working"] .agent-status-icon {
+  animation: pulseOpacity 1.35s ease-in-out infinite;
+}
+
+.agent-cell[data-status="done"] .agent-status {
+  color: var(--positive);
+}
+
+.agent-cell[data-status="fail"] .agent-status {
+  color: var(--negative);
+}
+
+.agent-title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  min-width: 0;
+}
+
+.agent-name {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.agent-tag {
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--faint);
+  white-space: nowrap;
+}
+
+.agent-duty {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--faint);
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
 /* Chat ------------------------------------------------------------------- */
 
 .chat-panel {
@@ -1019,6 +1133,21 @@ textarea::placeholder {
   color: var(--pill-neutral-ink);
 }
 
+.agent-badge {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--radius-control);
+  background: var(--pill-neutral-bg);
+  color: var(--pill-neutral-ink);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+
 .activity-meta {
   display: flex;
   align-items: baseline;
@@ -1182,7 +1311,7 @@ textarea::placeholder {
 
 .confirm-meta {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   gap: 16px;
   margin-bottom: 14px;
   padding: 10px 12px;
@@ -1341,6 +1470,12 @@ textarea::placeholder {
 
 /* Responsive ------------------------------------------------------------- */
 
+@media (max-width: 1360px) {
+  .agent-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
 @media (max-width: 1100px) {
   .workspace {
     grid-template-columns: minmax(0, 1fr) 320px;
@@ -1432,6 +1567,14 @@ textarea::placeholder {
     padding: 0;
   }
 
+  .agent-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .agent-cell {
+    padding: 10px 12px 11px;
+  }
+
   .vital {
     padding: 11px 14px;
   }
@@ -1500,6 +1643,22 @@ textarea::placeholder {
   }
 }
 
+@media (max-width: 480px) {
+  .confirm-meta {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .confirm-meta > div:first-child {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 360px) {
+  .agent-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -1513,6 +1672,7 @@ textarea::placeholder {
   .conn-badge[data-status="connecting"] .conn-dot,
   .vital-state[data-state="thinking"] .state-icon,
   .vital-state[data-state="working"] .state-icon,
+  .agent-cell[data-status="working"] .agent-status-icon,
   .stream-cursor,
   .thinking-dots span {
     animation: none !important;

@@ -38,6 +38,76 @@
     working: "小Q 正在处理任务…",
   };
 
+  const AGENT_ORDER = ["manager", "emotion", "identity", "safety", "plan", "developer"];
+
+  const AGENT_ROLES = {
+    manager: { name: "总指挥", tag: "Manager" },
+    emotion: { name: "情感分析", tag: "Emotion" },
+    identity: { name: "身份认知", tag: "Identity" },
+    safety: { name: "安全审查", tag: "Safety" },
+    plan: { name: "任务规划", tag: "Plan" },
+    developer: { name: "软件开发", tag: "Developer" },
+  };
+
+  const AGENT_STATUS = {
+    idle: { label: "空闲", icon: "tpl-icon-ended" },
+    working: { label: "工作中", icon: "tpl-icon-pending" },
+    done: { label: "完成", icon: "tpl-icon-ok" },
+    fail: { label: "失败", icon: "tpl-icon-fail" },
+  };
+
+  const TOOL_AGENT = {
+    analyze_emotion: "emotion",
+    consult_identity: "identity",
+    safety_review: "safety",
+    create_plan: "plan",
+    delegate_developer: "developer",
+    list_directory: "developer",
+    read_file: "developer",
+    write_file: "developer",
+    run_command: "developer",
+  };
+
+  const CHROME_DEVTOOLS_TOOLS = new Set([
+    "click",
+    "close_page",
+    "drag",
+    "emulate",
+    "evaluate_script",
+    "fill",
+    "fill_form",
+    "get_console_message",
+    "get_css_styles",
+    "get_devtools_comments",
+    "get_network_request",
+    "handle_dialog",
+    "hover",
+    "lighthouse_audit",
+    "list_console_messages",
+    "list_network_requests",
+    "list_pages",
+    "navigate_page",
+    "new_page",
+    "performance_analyze_custom_track",
+    "performance_analyze_insight",
+    "performance_start_trace",
+    "performance_stop_trace",
+    "press_key",
+    "resize_page",
+    "resolve_devtools_comment",
+    "reveal_in_devtools",
+    "screencast_start",
+    "screencast_stop",
+    "select_page",
+    "set_logpoints",
+    "take_heapsnapshot",
+    "take_screenshot",
+    "take_snapshot",
+    "type_text",
+    "upload_file",
+    "wait_for",
+  ]);
+
   const TOKEN_KEY = "littleq.token";
   const MAX_OUTPUT_CHARS = 480;
   const MAX_ANNOUNCE_CHARS = 500;
@@ -68,6 +138,7 @@
     affinityValue: $("affinity-value"),
     affinityMeter: $("affinity-meter"),
     affinityFill: $("affinity-fill"),
+    agentGrid: $("agent-grid"),
     sessionLabel: $("session-label"),
     turnStatus: $("turn-status"),
     chatLog: $("chat-log"),
@@ -83,6 +154,8 @@
     activityCount: $("activity-count"),
     confirmDialog: $("confirm-dialog"),
     confirmTool: $("confirm-tool"),
+    confirmAgentField: $("confirm-agent-field"),
+    confirmAgent: $("confirm-agent"),
     confirmPermission: $("confirm-permission"),
     confirmDesc: $("confirm-desc"),
     confirmArguments: $("confirm-arguments"),
@@ -112,6 +185,13 @@
   const activityEntries = new Map();
   const allActivityEntries = new Set();
   let activityTotal = 0;
+
+  const agentStates = {};
+  for (const id of AGENT_ORDER) {
+    agentStates[id] = { pending: new Set(), lastResult: null };
+  }
+  const agentEls = {};
+  const agentCallOwners = new Map();
 
   let confirmQueue = [];
   let activeConfirm = null;
@@ -222,6 +302,91 @@
 
   function replaceIcon(slot, templateId) {
     slot.replaceChildren(iconFromTemplate(templateId));
+  }
+
+  /* Agent team ------------------------------------------------------------ */
+
+  function agentForTool(toolName) {
+    const name = typeof toolName === "string" ? toolName.trim() : "";
+    if (!name) return null;
+    if (Object.prototype.hasOwnProperty.call(TOOL_AGENT, name)) {
+      return TOOL_AGENT[name];
+    }
+    if (CHROME_DEVTOOLS_TOOLS.has(name)) return "developer";
+    if (/chrome|devtools/i.test(name)) {
+      const suffix = name.split(/__|[:/]/).pop();
+      if (suffix && CHROME_DEVTOOLS_TOOLS.has(suffix)) return "developer";
+    }
+    return "manager";
+  }
+
+  function agentCallKey(callId, turn = activeTurn) {
+    return `${turn}:${callId}`;
+  }
+
+  function renderAgent(id) {
+    const refs = agentEls[id];
+    const agent = agentStates[id];
+    if (!refs || !agent) return;
+    const status =
+      agent.pending.size > 0 ? "working" : agent.lastResult || "idle";
+    const info = AGENT_STATUS[status] || AGENT_STATUS.idle;
+    if (refs.status === status) return;
+    refs.status = status;
+    refs.root.dataset.status = status;
+    refs.textEl.textContent = info.label;
+    replaceIcon(refs.iconSlot, info.icon);
+  }
+
+  function initAgentTeam() {
+    if (!els.agentGrid) return;
+    for (const cell of els.agentGrid.querySelectorAll("[data-agent]")) {
+      const id = cell.getAttribute("data-agent");
+      if (!Object.prototype.hasOwnProperty.call(AGENT_ROLES, id)) continue;
+      const iconSlot = cell.querySelector(".agent-status-icon");
+      const textEl = cell.querySelector(".agent-status-text");
+      if (!iconSlot || !textEl) continue;
+      agentEls[id] = { root: cell, iconSlot, textEl, status: "" };
+      renderAgent(id);
+    }
+  }
+
+  function registerAgentPending(callId, turn, agentId) {
+    if (!agentId || !agentStates[agentId]) return;
+    const key = agentCallKey(callId, turn);
+    const previous = agentCallOwners.get(key);
+    if (previous && previous !== agentId && agentStates[previous]) {
+      agentStates[previous].pending.delete(key);
+      renderAgent(previous);
+    }
+    agentCallOwners.set(key, agentId);
+    agentStates[agentId].pending.add(key);
+    renderAgent(agentId);
+  }
+
+  function resolveAgentResult(callId, turn, ok, fallbackAgentId) {
+    const key = agentCallKey(callId, turn);
+    const agentId = agentCallOwners.get(key) || fallbackAgentId;
+    if (!agentId || !agentStates[agentId]) return;
+    const agent = agentStates[agentId];
+    const wasPending = agent.pending.delete(key);
+    agentCallOwners.delete(key);
+    if (!wasPending) return;
+    agent.lastResult = ok ? "done" : "fail";
+    renderAgent(agentId);
+  }
+
+  function settleAgentTurn({ clearResults = false } = {}) {
+    for (const id of AGENT_ORDER) {
+      const agent = agentStates[id];
+      if (agent.pending.size > 0) {
+        agent.pending.clear();
+        agent.lastResult = null;
+      }
+      if (clearResults) agent.lastResult = null;
+    }
+    agentCallOwners.clear();
+    for (const id of AGENT_ORDER) renderAgent(id);
   }
 
   /* URL and connection notice -------------------------------------------- */
@@ -422,6 +587,8 @@
       announce("连接已断开，本轮回复已中断。");
     }
 
+    settleAgentTurn({ clearResults: true });
+
     if (wasManual) {
       hideConnNotice();
       return;
@@ -551,6 +718,7 @@
       icon.hidden = icon.getAttribute("data-state-icon") !== state;
     });
     flashVital(els.vitalState);
+    if (state === "idle") settleAgentTurn({ clearResults: false });
     if (thinkingRow) {
       const label = thinkingRow.querySelector(".thinking-text");
       if (label) label.textContent = THINKING_TEXT[state] || "小Q 正在处理…";
@@ -765,6 +933,7 @@
     busy = false;
     cancelPending = false;
     removeThinkingRow();
+    settleAgentTurn({ clearResults: false });
 
     if (streamMsg) {
       if (streamMsg.cursor) streamMsg.cursor.remove();
@@ -886,6 +1055,7 @@
     }
 
     activeTurn += 1;
+    settleAgentTurn({ clearResults: true });
     els.chatLog.setAttribute("aria-live", "off");
     appendUserMessage(text);
     els.messageInput.value = "";
@@ -941,10 +1111,13 @@
     iconSlot.append(iconFromTemplate("tpl-icon-pending"));
     const nameEl = document.createElement("span");
     nameEl.className = "activity-name";
+    const agentEl = document.createElement("span");
+    agentEl.className = "agent-badge";
+    agentEl.hidden = true;
     const permEl = document.createElement("span");
     permEl.className = "perm-badge perm-unknown";
     permEl.hidden = true;
-    head.append(iconSlot, nameEl, permEl);
+    head.append(iconSlot, nameEl, agentEl, permEl);
 
     const meta = document.createElement("div");
     meta.className = "activity-meta";
@@ -998,6 +1171,7 @@
       root,
       iconSlot,
       nameEl,
+      agentEl,
       permEl,
       callEl,
       timeEl,
@@ -1012,6 +1186,7 @@
       outputEl,
       hasCallInfo: false,
       permission: "",
+      agentId: "",
       status: "pending",
     };
 
@@ -1042,6 +1217,20 @@
     el.hidden = false;
   }
 
+  function setEntryAgent(entry, agentId) {
+    if (!entry || !entry.agentEl) return;
+    const role = agentId ? AGENT_ROLES[agentId] : null;
+    if (!role) {
+      entry.agentId = "";
+      entry.agentEl.hidden = true;
+      entry.agentEl.textContent = "";
+      return;
+    }
+    entry.agentId = agentId;
+    entry.agentEl.textContent = role.tag;
+    entry.agentEl.hidden = false;
+  }
+
   function setEntryCall(entry, { name, permission, args, time }) {
     entry.hasCallInfo = true;
     entry.permission = permission;
@@ -1060,16 +1249,19 @@
   function handleToolCall(msg) {
     const callId = normalizeId(msg.call_id);
     const entry = ensureActivityEntry(callId);
-    const name =
-      typeof msg.name === "string" && msg.name ? msg.name : "未命名工具";
+    const rawName = typeof msg.name === "string" ? msg.name.trim() : "";
+    const name = rawName || "未命名工具";
     const permission =
       typeof msg.permission === "string" ? msg.permission : "";
+    const agentId = agentForTool(name);
     setEntryCall(entry, {
       name,
       permission,
       args: msg.arguments,
       time: new Date(),
     });
+    if (agentId) setEntryAgent(entry, agentId);
+    registerAgentPending(callId, activeTurn, agentId);
   }
 
   function handleToolResult(msg) {
@@ -1086,6 +1278,11 @@
     }
 
     const ok = msg.ok === true;
+    const resultKey = agentCallKey(callId, activeTurn);
+    const resultAgentId =
+      agentCallOwners.get(resultKey) || entry.agentId || null;
+    if (resultAgentId) setEntryAgent(entry, resultAgentId);
+    resolveAgentResult(callId, activeTurn, ok, resultAgentId);
     entry.status = ok ? "ok" : "fail";
     entry.root.dataset.status = entry.status;
     replaceIcon(entry.iconSlot, ok ? "tpl-icon-ok" : "tpl-icon-fail");
@@ -1139,13 +1336,21 @@
       if (activeSame || queuedSame) return;
     }
 
-    const tool =
-      typeof msg.tool === "string" && msg.tool ? msg.tool : "未知工具";
+    const rawTool = typeof msg.tool === "string" ? msg.tool.trim() : "";
+    const tool = rawTool || "未知工具";
+    const toolAgentId = agentForTool(rawTool);
     const description =
       typeof msg.description === "string" && msg.description
         ? msg.description
         : "该操作需要你的确认。";
-    const item = { callId, tool, description, arguments: msg.arguments, turn };
+    const item = {
+      callId,
+      tool,
+      description,
+      arguments: msg.arguments,
+      turn,
+      agentId: null,
+    };
 
     const entry = ensureActivityEntry(callId, turn);
     if (!entry.hasCallInfo) {
@@ -1156,6 +1361,10 @@
       entry.timeEl.textContent = formatTime(new Date());
       entry.permEl.hidden = true;
     }
+    if (toolAgentId) setEntryAgent(entry, toolAgentId);
+    const ownerId = toolAgentId || entry.agentId || null;
+    item.agentId = ownerId;
+    if (ownerId) registerAgentPending(callId, turn, ownerId);
     if (entry.status === "pending") {
       entry.pendingEl.hidden = false;
       entry.pendingEl.textContent = "等待你的确认…";
@@ -1176,6 +1385,9 @@
     els.confirmPermission.className = "perm-badge " + info.cls;
     els.confirmPermission.textContent = info.text;
     els.confirmTool.textContent = item.tool;
+    const agentRole = item.agentId ? AGENT_ROLES[item.agentId] : null;
+    els.confirmAgentField.hidden = !agentRole;
+    els.confirmAgent.textContent = agentRole ? agentRole.tag : "";
     els.confirmDesc.textContent = item.description;
     els.confirmArguments.textContent = formatJson(item.arguments);
     els.confirmApprove.disabled = false;
@@ -1361,6 +1573,7 @@
     if (urlToken) stripTokenFromUrl();
     els.sessionLabel.textContent = `会话 ${sessionId}`;
     els.wsUrl.textContent = displayWsUrl();
+    initAgentTeam();
 
     if (urlToken) {
       setSettingsOpen(false);
