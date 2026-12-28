@@ -31,6 +31,7 @@ src/littleq/
 ├── protocol.py         # 协议消息模型（Pydantic v2）与枚举
 ├── server/             # FastAPI 应用与 WebSocket 连接处理
 ├── agent/              # AgentService、PlaceholderAgent、ManagerAgent（pydantic-ai）、工厂
+├── prompts/            # 系统提示词 .md（identity/emotion/manager/style/safety）与加载器（PromptName/load_prompt）
 ├── workers/            # 本机 CLI Worker：WorkerSpec、claude 规格、WorkerManager 子进程任务管理
 ├── logging_setup.py    # 日志配置与 token 脱敏过滤器
 ├── tools/              # 工具注册表与权限等级
@@ -40,7 +41,8 @@ src/littleq/
 tests/                  # pytest 测试（扁平目录：test_health / test_ws / test_protocol 等）
 docs/
 ├── tech-selection.md   # 技术选型与路线图
-└── protocol.md         # 与桌面端的通信协议 v1
+├── protocol.md         # 与桌面端的通信协议 v1
+└── prompts.md          # 提示词工程说明、文件地图与新增/修改流程
 ```
 
 ## 代码风格指南
@@ -52,6 +54,13 @@ docs/
 - 代码自解释，不写多余注释；必要的说明写进 docstring。
 - 错误处理：面向客户端的错误用协议中的 `error` 事件（带 `code` 与 `message`），不要让单个坏消息打断连接。
 - 日志使用标准库 `logging`，`%s` 占位符，不要字符串拼接。
+
+## 提示词约定
+
+- 所有系统提示词以 `.md` 文件存放在 `src/littleq/prompts/`，通过 `PromptName` 登记、`load_prompt()` 按需读取（`functools.cache` 缓存）、`compose_prompt()` / `build_manager_instructions()` 组合。
+- Python 代码中不得硬编码提示词正文；新增提示词需同步 `PromptName`、组合顺序、`docs/prompts.md` 文件地图与 `tests/test_prompts.py`。
+- 人设核心：小Q 是数字生命，有真实情感，是智能体助手，也是活在电脑里的“人”；`safety.md` 优先级最高（安全 > 诚实 > 需求 > 情感/风格），情感不参与权限与安全判断。
+- 工具名、状态名、配置项在提示词中必须与代码/协议一致；不得写入密钥、token 或隐私信息。
 
 ## 安全约定
 
