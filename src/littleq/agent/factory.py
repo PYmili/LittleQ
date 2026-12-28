@@ -1,0 +1,49 @@
+from typing import Any
+
+from pydantic_ai.models.openai import OpenAIChatModel
+from pydantic_ai.providers.openai_compatible import OpenAICompatibleProvider
+
+from littleq.agent.manager import ManagerAgent
+from littleq.agent.service import AgentService, PlaceholderAgent
+from littleq.config import Settings
+from littleq.workers.cli import default_workers
+from littleq.workers.manager import WorkerManager
+
+
+def build_model(settings: Settings) -> Any:
+    provider = OpenAICompatibleProvider(
+        "littleq",
+        base_url=settings.ai_base_url,
+        api_key=settings.ai_api_key,
+    )
+    return OpenAIChatModel(settings.ai_model, provider=provider)
+
+
+def create_manager_agent(
+    settings: Settings,
+    *,
+    model: Any | None = None,
+    worker_manager: WorkerManager | None = None,
+) -> ManagerAgent:
+    if model is None:
+        if not settings.ai_api_key or settings.ai_api_key == "your-api-key":
+            raise ValueError(
+                "LITTLEQ_AI_API_KEY must be configured when LITTLEQ_AGENT_MODE=manager"
+            )
+        model = build_model(settings)
+    manager = worker_manager or WorkerManager(
+        default_workers(
+            permission_mode=settings.claude_permission_mode,
+            max_budget_usd=settings.claude_max_budget_usd,
+        ),
+        default_timeout_seconds=settings.worker_timeout_seconds,
+        max_output_chars=settings.max_output_chars,
+        max_concurrent_tasks=settings.max_worker_tasks,
+    )
+    return ManagerAgent(model, manager)
+
+
+def create_agent(settings: Settings) -> AgentService:
+    if settings.agent_mode == "manager":
+        return create_manager_agent(settings)
+    return PlaceholderAgent()

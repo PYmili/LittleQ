@@ -1,229 +1,151 @@
 # LittleQ
 
-> 基于 Spring Boot 3 + Spring AI 的智能助手后端服务
+> 小Q（LittleQ）——个人 AI Agent 后端（Python）
 
-[![Java](https://img.shields.io/badge/Java-21-orange)](https://www.oracle.com/java/)
-[![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.5.12-green)](https://spring.io/projects/spring-boot)
-[![Spring AI](https://img.shields.io/badge/Spring%20AI-1.1.3-blue)](https://spring.io/projects/spring-ai)
-[![License](https://img.shields.io/badge/License-MIT-gray)](LICENSE)
-
-## 简介
-
-LittleQ（小Q）是一个 AI 智能助手后端服务，支持流式对话、多会话管理、用户认证等功能。采用 SSE（Server-Sent Events）技术实现实时对话响应，适配移动端和桌面端应用。
+LittleQ 是一个可语音唤醒、能调用工具完成任务、拥有长期记忆与模拟情感状态的个人 AI Agent。本仓库只包含 **Python 后端（Agent 大脑）**；Electron 桌面端位于 [LittleQ-Desktop](https://github.com/PYmili/LittleQ-Desktop)。
 
 ## 技术栈
 
-| 技术 | 版本 | 说明 |
-|------|------|------|
-| Java | 21 | LTS 版本 |
-| Spring Boot | 3.5.12 | 应用框架 |
-| Spring AI | 1.1.3 | AI 集成框架 |
-| MyBatis Plus | 3.5.15 | ORM 框架 |
-| Sa-Token | 1.44.0 | 认证授权框架 |
-| OkHttp | 4.12.0 | HTTP 客户端 |
-| MySQL | 8.x | 数据库 |
-| Lombok | 1.18.44 | 代码简化 |
+| 层 | 技术 |
+|---|---|
+| 语言 / 包管理 | Python 3.12（uv 管理）+ [uv](https://docs.astral.sh/uv/) |
+| Web / 通信 | FastAPI + Uvicorn（本机 WebSocket） |
+| 配置 / 协议 | pydantic-settings + Pydantic v2 |
+| 记忆 | SQLite（后续接入 sqlite-vec 向量检索） |
+| Agent 编排 | pydantic-ai（`pydantic-ai-slim[openai]`）+ psutil 管理本机 CLI Worker 子进程 |
+| 语音（规划中） | sherpa-onnx（唤醒 / ASR）、silero-vad、edge-tts / CosyVoice |
+| 质量 | pytest、ruff |
 
-## 功能特性
+完整选型理由、备选方案与路线图见 [docs/tech-selection.md](docs/tech-selection.md)；与桌面端的通信协议见 [docs/protocol.md](docs/protocol.md)。
 
-- **用户模块**：注册、登录、登出，JWT Token 认证
-- **会话模块**：会话 CRUD、消息历史管理、清除消息
-- **AI 聊天模块**：SSE 流式响应、多轮对话上下文保持、工具调用
-- **AI 工具**：文件操作、命令执行、HTTP 请求
-- **安全配置**：CORS 跨域、环境变量隔离、敏感文件忽略
+## 当前状态
 
-## 项目结构
+- [x] 项目初始化：uv 环境、FastAPI 应用、`/health`
+- [x] WebSocket 通信协议 v1：token 鉴权、ping/pong、chat 事件流、cancel、确认流
+- [x] 模块骨架：Agent 接口与占位实现、工具权限注册表、情感状态、SQLite 消息存储
+- [x] M1 Agent 内核（核心）：pydantic-ai Manager Agent、本机 CLI Worker 编排（派发/查询/等待/取消）、`delegate_task` 确认后执行
+- [ ] M2 记忆系统：事实 / 画像 / 摘要与向量检索
+- [ ] M3 语音管线：唤醒词 → VAD → ASR → TTS
+- [ ] M4 情感层与主动触发
 
-```
-LittleQ/
-├── docs/                          # API 文档
-│   ├── README.md                  # API 总览
-│   ├── user/API.md                # 用户模块 API
-│   ├── session/API.md             # 会话模块 API
-│   └── ai/API.md                  # AI 聊天模块 API
-├── sql/                           # 数据库脚本
-│   ├── users.sql                  # 用户表
-│   └── sessions.sql               # 会话表
-├── src/main/java/io/github/pymili/littleq/
-│   ├── ai/                         # AI 工具模块
-│   │   ├── ToolRegister.java       # 工具注册中心
-│   │   └── tool/                   # 工具实现
-│   │       ├── FileTool.java       # 文件操作工具
-│   │       ├── CommandTool.java    # 命令执行工具
-│   │       └── HttpTool.java       # HTTP 请求工具
-│   ├── config/                    # 配置类
-│   │   ├── ai/                    # AI 配置
-│   │   ├── CorsConfig.java        # 跨域配置
-│   │   └── security/              # 安全配置
-│   ├── controller/                # REST 控制器
-│   ├── service/                   # 业务服务层
-│   ├── mapper/                    # MyBatis Mapper
-│   ├── entity/                    # 实体类
-│   ├── dto/                       # 数据传输对象
-│   └── common/                    # 公共类
-├── src/main/resources/
-│   ├── application.yaml           # 主配置
-│   ├── application-local.yaml     # 本地配置（需创建）
-│   └── prompts/system.md          # AI 系统提示词
-├── .env.example                   # 环境变量示例
-├── AGENTS.md                      # AI 开发指南
-└── pom.xml                        # Maven 配置
-```
+> 默认 `LITTLEQ_AGENT_MODE=placeholder` 使用占位回复；配置真实模型 Key 并设为 `manager` 后启用 Manager Agent。
 
 ## 快速开始
 
 ### 环境要求
 
-- JDK 21+
-- Maven 3.8+
-- MySQL 8.0+
-- 支持 OpenAI API 的 AI 服务（如 OpenAI、通义千问、DeepSeek 等）
+- Python 3.12（`uv` 会自动使用 `.python-version` 指定的版本）
+- [uv](https://docs.astral.sh/uv/)
 
-### 安装步骤
-
-1. **克隆项目**
-
-   ```bash
-   git clone https://github.com/PYmili/LittleQ.git
-   cd LittleQ
-   ```
-
-2. **创建数据库**
-
-   ```sql
-   CREATE DATABASE little_q;
-   ```
-
-   执行 `sql/` 目录下的 SQL 脚本创建表结构。
-
-3. **配置环境变量**
-
-   ```bash
-   cp .env.example .env
-   ```
-
-   编辑 `.env` 文件，填入真实配置：
-
-   ```properties
-   # -- AI --
-   AI_API_KEY=your-api-key
-   AI_BASE_URL=https://api.openai.com/
-   AI_MODEL=gpt-4
-
-   # -- DataBase --
-   DB_USER=root
-   DB_PASSWORD=your-password
-   DB_URL=jdbc:mysql://localhost:3306/little_q
-
-   # -- jwt --
-   JWT_SECRET_KEY=your-secret-key
-   ```
-
-4. **创建本地配置**
-
-   创建 `src/main/resources/application-local.yaml`：
-
-   ```yaml
-   server:
-     port: ${SERVER_PORT}
-
-   spring:
-     ai:
-       openai:
-         api-key: ${AI_API_KEY}
-         base-url: ${AI_BASE_URL}
-         chat:
-           options:
-             model: ${AI_MODEL}
-     datasource:
-       username: ${DB_USER}
-       password: ${DB_PASSWORD}
-       url: ${DB_URL}
-       driver-class-name: ${DB_DRIVER}
-
-   sa-token:
-     token-name: ${SA_TOKEN_NAME}
-     timeout: ${SA_TOKEN_TIMEOUT}
-     is-share: ${SA_IS_SHARE}
-     token-style: ${SA_TOKEN_STYLE}
-     token-prefix: ${SA_TOKEN_PREFIX}
-     jwt-secret-key: ${JWT_SECRET_KEY}
-     is-read-cookie: false
-     is-read-header: true
-   ```
-
-5. **运行项目**
-
-   ```bash
-   # Windows
-   mvnw.cmd spring-boot:run
-
-   # Linux/Mac
-   ./mvnw spring-boot:run
-   ```
-
-   服务启动后访问 `http://localhost:8080`
-
-## API 文档
-
-详细 API 文档请参阅 [docs/README.md](docs/README.md)
-
-### 接口概览
-
-| 模块 | 基础路径 | 说明 |
-|------|----------|------|
-| 用户 | `/user` | 注册、登录、登出 |
-| 会话 | `/session` | 会话管理、消息历史 |
-| AI 聊天 | `/ai/chat` | SSE 流式对话 |
-
-### 认证方式
-
-登录成功后获取 Token，后续请求需携带：
-
-```
-Authorization: Bearer <token>
-```
-
-## 开发指南
-
-详细的开发规范请参阅 [AGENTS.md](AGENTS.md)，包括：
-
-- 代码风格与命名约定
-- 项目分层架构
-- Spring AI 使用模式
-- 测试规范
-- 日志规范
-
-## 构建
+### 安装与运行
 
 ```bash
-# 编译
-./mvnw clean compile
+# 安装依赖并创建 .venv
+uv sync
 
-# 打包（跳过测试）
-./mvnw clean package -DskipTests
+# 可选：复制环境变量模板并按需修改
+cp .env.example .env
 
-# 运行测试
-./mvnw test
+# 启动服务（默认 127.0.0.1:8765）
+uv run littleq
 ```
 
-## 配置说明
+启动后会向标准输出打印一行就绪信息，桌面端主进程据此获取端口与随机 token：
 
-| 配置项 | 说明 | 必填 |
-|--------|------|------|
-| `AI_API_KEY` | AI 服务 API Key | 是 |
-| `AI_BASE_URL` | AI 服务地址 | 是 |
-| `AI_MODEL` | 模型名称 | 是 |
-| `DB_USER` | 数据库用户名 | 是 |
-| `DB_PASSWORD` | 数据库密码 | 是 |
-| `DB_URL` | 数据库连接 URL | 是 |
-| `JWT_SECRET_KEY` | JWT 签名密钥 | 是 |
-| `SA_TOKEN_TIMEOUT` | Token 有效期（秒） | 否，默认 86400 |
+```json
+{"event": "ready", "host": "127.0.0.1", "port": 8765, "token": "..."}
+```
+
+若在 `.env` 中显式配置了 `LITTLEQ_AUTH_TOKEN`，则使用该固定 token。
+
+### 健康检查与连接
+
+```bash
+curl http://127.0.0.1:8765/health
+# {"status":"ok","version":"0.1.0"}
+```
+
+WebSocket 地址：`ws://127.0.0.1:8765/ws?token=<token>`，消息格式见 [docs/protocol.md](docs/protocol.md)。
+
+### 启用 Manager Agent（本机 CLI Worker）
+
+小Q 作为 Manager，把具体任务派发给本机已安装的 Agent CLI（当前接入 `claude`，通过 `claude -p` 非交互模式在独立子进程中运行）。Manager 自己只负责理解需求、拆解、派发、等待与汇总结果。
+
+1. 在 `.env` 中配置真实模型（OpenAI 兼容接口）：`LITTLEQ_AI_API_KEY`、`LITTLEQ_AI_BASE_URL`、`LITTLEQ_AI_MODEL`
+2. 设置 `LITTLEQ_AGENT_MODE=manager`
+3. 确认本机 `claude` CLI 已在 PATH 中（通过 `claude --help` 验证；需为支持 `--permission-prompts` 与 `--max-budget-usd` 的较新版本，本机 v2.1.354 已确认支持）
+4. 重新启动 `uv run littleq`
+
+Manager 工具与权限：
+
+| 工具 | 权限 | 说明 |
+|---|---|---|
+| `list_workers` | safe | 列出可用 Worker |
+| `delegate_task(worker, task, cwd?)` | confirm | 经用户确认后启动 Worker 子进程执行任务 |
+| `task_status(task_id)` | safe | 查询任务状态、退出码与输出尾部 |
+| `wait_task(task_id, timeout_seconds?)` | safe | 等待任务结束或超时 |
+| `cancel_task(task_id)` | safe | 终止 Worker 进程树并标记取消 |
+
+> Worker 默认以 `--permission-mode acceptEdits`、`--permission-prompts none`、`--max-budget-usd 5`、`--no-session-persistence` 运行（权限模式与预算分别由 `LITTLEQ_CLAUDE_PERMISSION_MODE`、`LITTLEQ_CLAUDE_MAX_BUDGET_USD` 配置）。`acceptEdits` 会自动批准文件编辑，需要额外授权的工具（如部分命令）会被自动拒绝而不会阻塞；如确需放开可在确认风险后改为 `bypassPermissions`。任务文本经 stdin 传入 Worker，子进程环境会剔除 `LITTLEQ_*` 与 GitHub token；工作目录解析为绝对路径并默认是用户主目录，任务输出只保留尾部 `LITTLEQ_MAX_OUTPUT_CHARS` 个字符。
+>
+> `delegate_task` 在执行前一定会向客户端发送 `confirm_request`，用户拒绝则不启动进程；`cancel` 或连接断开/服务关闭会终止该会话运行中的 Worker 进程树。
+
+### 测试与代码检查
+
+```bash
+uv run pytest -q
+uv run ruff check .
+uv run ruff format --check .
+```
+
+## 项目结构
+
+```
+.
+├── docs/
+│   ├── tech-selection.md     # 技术选型文档
+│   └── protocol.md           # 与桌面端的 WebSocket 协议 v1
+├── src/littleq/
+│   ├── __main__.py           # 启动入口（打印就绪信息 + 启动 uvicorn）
+│   ├── config.py             # pydantic-settings 配置
+│   ├── protocol.py           # 协议消息模型与枚举
+│   ├── server/
+│   │   ├── app.py            # FastAPI 应用工厂、/health
+│   │   └── ws.py             # /ws WebSocket 处理
+│   ├── agent/                # Agent 接口、占位实现、ManagerAgent（pydantic-ai）与工厂
+│   ├── workers/              # 本机 CLI Worker 规格、进程任务管理与默认 claude Worker
+│   ├── logging_setup.py      # 日志配置与 token 脱敏过滤器
+│   ├── tools/                # 工具注册表与权限等级
+│   ├── memory/               # SQLite 消息存储
+│   ├── emotion/              # 情感状态模型
+│   └── voice/                # 语音管线（预留）
+├── tests/
+├── .env.example
+├── pyproject.toml
+└── uv.lock
+```
+
+## 配置
+
+所有配置项均通过 `LITTLEQ_` 前缀的环境变量或 `.env` 设置，示例见 [.env.example](.env.example)。
+
+| 配置项 | 默认值 | 说明 |
+|---|---|---|
+| `LITTLEQ_HOST` | `127.0.0.1` | 监听地址（仅本机） |
+| `LITTLEQ_PORT` | `8765` | 监听端口 |
+| `LITTLEQ_AUTH_TOKEN` | 空（启动时随机生成） | WebSocket 鉴权 token |
+| `LITTLEQ_DATA_DIR` | `~/.littleq` | 本地数据目录 |
+| `LITTLEQ_AI_API_KEY` | 空 | 模型 API Key（OpenAI 兼容） |
+| `LITTLEQ_AI_BASE_URL` | `https://api.deepseek.com/v1` | 模型服务地址 |
+| `LITTLEQ_AI_MODEL` | `deepseek-chat` | 模型名称 |
+| `LITTLEQ_AGENT_MODE` | `placeholder` | `placeholder` 占位 / `manager` 启用 Manager Agent |
+| `LITTLEQ_WORKER_TIMEOUT_SECONDS` | `600` | 单个 Worker 任务默认超时（秒） |
+| `LITTLEQ_MAX_WORKER_TASKS` | `4` | 同时运行的 Worker 任务上限 |
+| `LITTLEQ_MAX_OUTPUT_CHARS` | `8000` | Worker 输出尾部保留字符数 |
+| `LITTLEQ_CLAUDE_PERMISSION_MODE` | `acceptEdits` | Claude Worker 权限模式 |
+| `LITTLEQ_CLAUDE_MAX_BUDGET_USD` | `5` | Claude Worker 单任务预算上限（美元，`0` 不限制） |
+| `LITTLEQ_LOG_LEVEL` | `INFO` | 日志级别 |
 
 ## 许可证
 
-[MIT License](LICENSE)
-
-## 作者
-
-PYmili - [GitHub](https://github.com/PYmili)
+[MIT](LICENSE)
