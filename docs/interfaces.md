@@ -101,7 +101,7 @@ uv run littleq        # 读取 .env / LITTLEQ_* 环境变量，启动 FastAPI + 
 | `LITTLEQ_AI_API_KEY` | `ai_api_key` | 空 | 必填（有效 Key）；空或 `your-api-key` 启动报错 |
 | `LITTLEQ_AI_BASE_URL` | `ai_base_url` | `https://api.deepseek.com/v1` | OpenAI 兼容接口地址 |
 | `LITTLEQ_AI_MODEL` | `ai_model` | `deepseek-chat` | 模型名称 |
-| `LITTLEQ_AGENT_MAX_REQUESTS` | `agent_max_requests` | `120` | > 0；每轮用户消息内 Manager 与全部子 Agent 共享的模型请求上限；命中后以 `error(code="usage_limit_exceeded")` 结束本轮并保留会话历史 |
+| `LITTLEQ_AGENT_MAX_REQUESTS` | `agent_max_requests` | `120` | > 0；每轮用户消息内 Manager 与全部子 Agent 共享的模型请求上限；命中后以 `error(code="usage_limit_exceeded")` 结束本轮并保留会话历史；修改后需重启服务生效 |
 | `LITTLEQ_WORKER_TIMEOUT_SECONDS` | `worker_timeout_seconds` | `600` | > 0；Worker 任务默认超时（秒） |
 | `LITTLEQ_MAX_WORKER_TASKS` | `max_worker_tasks` | `4` | > 0；并发 CLI Worker 任务上限 |
 | `LITTLEQ_MAX_OUTPUT_CHARS` | `max_output_chars` | `8000` | > 0；Worker/命令/文件读取/Developer 工具输出截断与读取上限 |
@@ -445,6 +445,7 @@ def create_ws_router(settings: Settings, agent: AgentService | None = None) -> A
 | WebSocket 鉴权失败 | close code `4401`，reason `unauthorized` |
 | 非法/未知客户端消息 | `error` 事件（`invalid_message` / `unsupported_message`），连接不断开 |
 | Agent 异常 | `state(idle)` + `error(code="internal_error", message=str(exc))` |
+| 达到模型请求上限 | `state(idle)` + `error(code="usage_limit_exceeded", message=中文指引)`；保留本轮历史，可回复“继续”续跑 |
 | 轮次取消 | `state(idle)` + `error(code="cancelled", message="turn cancelled")` |
 | 工具执行失败/校验失败/未知工具 | `tool_result(ok=false, summary=错误摘要)`；模型可见 `ok=false` 结果 |
 | Safety 拒绝 / 不可用 | 工具返回 `ok=false`；summary 含 `安全审查拒绝` / `安全审查不可用` 等；不请求确认 |

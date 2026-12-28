@@ -100,7 +100,7 @@ state(thinking) → emotion(...) → [tool_call → (confirm_request → confirm
 {"type":"state","session_id":"s-1","state":"idle"}
 {"type":"done","session_id":"s-1","message_id":"9c0b6c5a-..."}
 {"type":"error","session_id":"s-1","code":"internal_error","message":"model request failed"}
-{"type":"error","session_id":"s-1","code":"usage_limit_exceeded","message":"已达到本轮模型请求上限（120 次），任务已暂停并保留当前进度。请回复“继续”接着做，或调大 LITTLEQ_AGENT_MAX_REQUESTS 后重试。"}
+{"type":"error","session_id":"s-1","code":"usage_limit_exceeded","message":"已达到本轮模型请求上限（120 次），任务已暂停并保留当前进度。请回复“继续”接着做，或调大 LITTLEQ_AGENT_MAX_REQUESTS 并重启服务后重试。"}
 {"type":"error","session_id":"s-1","code":"cancelled","message":"turn cancelled"}
 ```
 

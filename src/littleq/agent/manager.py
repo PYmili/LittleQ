@@ -25,6 +25,7 @@ from pydantic_ai import (
 
 from littleq.agent.service import ConfirmFn
 from littleq.agent.team import AgentTeam, SafetyDecision, build_safety_prompt
+from littleq.config import DEFAULT_AGENT_MAX_REQUESTS
 from littleq.emotion.state import EmotionState
 from littleq.prompts import build_manager_instructions
 from littleq.protocol import (
@@ -56,7 +57,6 @@ TOOL_PERMISSIONS: dict[str, Permission] = {
     "delegate_developer": Permission.SAFE,
 }
 
-DEFAULT_MAX_REQUESTS = 120
 ERROR_USAGE_LIMIT_EXCEEDED = "usage_limit_exceeded"
 
 
@@ -64,7 +64,7 @@ def _usage_limit_message(limit: int | None) -> str:
     limit_text = str(limit) if limit is not None else "未知"
     return (
         f"已达到本轮模型请求上限（{limit_text} 次），任务已暂停并保留当前进度。"
-        "请回复“继续”接着做，或调大 LITTLEQ_AGENT_MAX_REQUESTS 后重试。"
+        "请回复“继续”接着做，或调大 LITTLEQ_AGENT_MAX_REQUESTS 并重启服务后重试。"
     )
 
 
@@ -136,15 +136,12 @@ async def _review_safety(
     description: str,
     arguments: dict[str, Any],
     *,
-    usage: Any = None,
-    usage_limits: Any = None,
+    usage: Any,
+    usage_limits: Any,
 ) -> SafetyDecision:
     prompt = build_safety_prompt(action, description, arguments)
     try:
-        if usage is None:
-            result = await team.safety.run(prompt, usage_limits=usage_limits)
-        else:
-            result = await team.safety.run(prompt, usage=usage, usage_limits=usage_limits)
+        result = await team.safety.run(prompt, usage=usage, usage_limits=usage_limits)
     except UsageLimitExceeded:
         logger.warning("safety agent reached request limit action=%s", action)
         return SafetyDecision(
@@ -551,7 +548,7 @@ class ManagerAgent:
         *,
         team: AgentTeam | None = None,
         max_output_chars: int = 8000,
-        max_requests: int = DEFAULT_MAX_REQUESTS,
+        max_requests: int = DEFAULT_AGENT_MAX_REQUESTS,
     ) -> None:
         if max_requests <= 0:
             raise ValueError("max_requests must be > 0")

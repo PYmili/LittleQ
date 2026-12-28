@@ -918,3 +918,42 @@ def test_should_keep_manager_history_without_subagent_messages_when_limit_hit_af
     assert all("小Q 当前情绪状态" not in text for text in user_prompts)
     assert "".join(event.text for event in second if isinstance(event, Token)) == "已恢复"
     assert second[-1].type == "done"
+
+
+def test_should_fail_closed_when_developer_nested_safety_review_reaches_request_limit(workdir):
+    target = workdir / "limit.txt"
+    team = _team(
+        developer=_developer_model(
+            "write_file",
+            {"path": "limit.txt", "content": "nope"},
+            "写入未完成",
+        )
+    )
+    manager_model = _manager_model(
+        [("delegate_developer", {"task": "写 limit.txt", "cwd": str(workdir)})],
+        "不会到达",
+    )
+    agent = ManagerAgent(manager_model, WorkerManager([]), team=team, max_requests=2)
+    confirm_calls: list[str] = []
+
+    async def approve(call_id, tool, description, arguments):
+        confirm_calls.append(tool)
+        return True
+
+    async def run():
+        return [event async for event in agent.chat("s-1", "写文件", approve)]
+
+    events = asyncio.run(run())
+    assert confirm_calls == []
+    assert not target.exists()
+    results = [event for event in events if isinstance(event, ToolResult)]
+    nested = [result for result in results if ":" in result.call_id]
+    assert len(nested) == 1
+    assert nested[0].ok is False
+    assert "安全审查不可用" in nested[0].summary
+    outer = [result for result in results if ":" not in result.call_id]
+    assert len(outer) == 1
+    assert outer[0].ok is False
+    errors = [event for event in events if isinstance(event, Error)]
+    assert len(errors) == 1
+    assert errors[0].code == "usage_limit_exceeded"

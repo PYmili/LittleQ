@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from littleq.config import Settings, parse_mcp_args
+from littleq.config import DEFAULT_AGENT_MAX_REQUESTS, Settings, parse_mcp_args
 
 
 def test_settings_defaults(monkeypatch):
@@ -26,7 +26,7 @@ def test_settings_defaults(monkeypatch):
     assert settings.port == 8765
     assert settings.ai_base_url == "https://api.deepseek.com/v1"
     assert settings.ai_model == "deepseek-chat"
-    assert settings.agent_max_requests == 120
+    assert settings.agent_max_requests == DEFAULT_AGENT_MAX_REQUESTS == 120
     assert settings.agent_max_requests > 50
     assert settings.log_level == "INFO"
     assert settings.auth_token
