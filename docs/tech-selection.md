@@ -47,9 +47,11 @@ v1 非目标：多用户、云部署、账号体系、远程访问、移动端�
 │ SessionDispatcher  (serial per session_id, cancel, confirm tracking)       │
 │         |                                                                  │
 │         v                                                                  │
-│ Agent Loop  (messages + tools -> LLM stream -> tool_calls -> loop)         │
-│   ├─ LLMClient      OpenAI-compatible SDK (cloud / local Ollama)           │
-│   ├─ ToolRegistry   safe / confirm / dangerous + confirm flow              │
+│ ManagerAgent  (pydantic-ai Agent: deps + tools + stream events)            │
+│   ├─ WorkerManager  CLI worker subprocess lifecycle (psutil kill tree)     │
+│   │    └─ claude -p --output-format text --permission-mode acceptEdits     │
+│   ├─ Tools          list_workers / delegate_task(confirm) / status / wait  │
+│   │                 / cancel_task                                          │
 │   ├─ MemoryStore    SQLite WAL + sqlite-vec (facts/profile/summary)        │
 │   ├─ EmotionEngine  mood / energy / affinity state machine -> prompt       │
 │   └─ VoicePipeline  sounddevice -> silero-vad -> KWS -> ASR -> TTS         │
@@ -79,9 +81,10 @@ v1 非目标：多用户、云部署、账号体系、远程访问、移动端�
 | Web 框架 | FastAPI + Uvicorn（standard 含 WebSocket） | fastapi 0.169.1、uvicorn 0.58.0（PyPI；Context7 已核实 WS/close/lifespan） | 原生 WebSocket、`close(code, reason)` 可发 4401、`Depends` 校验 query token、lifespan 管理模型/DB |
 | 配置 | pydantic-settings | 2.16.4（Context7 + PyPI 已核实） | `SettingsConfigDict(env_prefix="LITTLEQ_", env_file=".env")`，类型校验，敏感值只走环境变量 |
 | 协议校验 | Pydantic v2 | 2.14.4（PyPI 已核实） | 每个 `type` 一个模型；未知 `type` 回 `error`（`unsupported_message`），不关闭连接 |
-| LLM 接入 | `openai` 官方 Python SDK（`AsyncOpenAI`，自定义 `base_url`，流式 + tool calls） | openai 3.76.1（Context7 + PyPI 已核实；规划，M1 加入依赖） | 一套客户端覆盖云端与 Ollama/vLLM；流式事件与工具参数增量由 SDK 提供 |
-| Agent 循环 | 自研薄循环（目标 200–400 行） | 设计决策 | 精确映射协议事件、确认流与取消；不引入框架黑盒 |
-| 工具系统 | 自研注册表 + Pydantic 参数模型 + 三级权限（safe / confirm / dangerous）+ `call_id` 确认流 | 与 protocol v1 对齐 | 最小权限、可审计；权限由注册表声明，不信任 LLM 自述 |
+| LLM 接入 | `openai` 官方 Python SDK（由 pydantic-ai 的 `openai` extra 引入；自定义 `base_url` 兼容云端/Ollama/vLLM） | openai 3.76.1（已安装，由 pydantic-ai-slim[openai] 引入） | 一套客户端覆盖云端与本地兼容接口；pydantic-ai 通过 `OpenAICompatibleProvider` 复用 |
+| Agent 循环 | `pydantic-ai`（`pydantic-ai-slim[openai]`）：Agent、RunContext 依赖注入、流式事件、FunctionModel 测试 | pydantic-ai-slim 2.84.0（已安装；Context7 核实 v2 API） | 轻量、类型化工具与参数校验、OpenAI 兼容 provider；协议事件映射、确认流与取消仍在 `ManagerAgent` 自研层精确控制 |
+| Worker 编排 | 自研 `WorkerManager` + 本机 CLI 子进程（当前接入 `claude -p` 非交互模式） | psutil 7.2.2（已安装） | 小Q 是 Manager，只负责拆解/派发/等待/取消/汇总；Worker 在独立子进程运行，psutil 负责终止进程树与回收 |
+| 工具系统 | pydantic-ai 工具 + 权限表（safe / confirm / dangerous）+ `call_id` 确认流 | 与 protocol v1 对齐 | 最小权限、可审计；`delegate_task` 必须经用户确认后才会启动 Worker，权限由代码声明，不信任 LLM 自述 |
 | 记忆 | SQLite（WAL）+ sqlite-vec 向量检索 | sqlite-vec 0.1.9（Context7 + PyPI 已核实；规划，M2 加入依赖） | 单文件、零服务；`vec0` 虚表 + KNN（cosine）；事实/画像/摘要同库事务 |
 | 语音输入 | sherpa-onnx（KWS + SenseVoice ASR ONNX）、silero-vad、sounddevice | sherpa-onnx 2.0.4、silero-vad 6.3、sounddevice 0.5.6（PyPI；Tavily 已核实方案现状；规划，M3 加入依赖） | 纯 CPU/ONNX 本地实时；KWS 开放词表可自定义「小Q」；VAD 判断句尾；模型按需下载 |
 | TTS | MVP：edge-tts；后续可选 CosyVoice / GPT-SoVITS | edge-tts 7.4.3（PyPI；Tavily 已核实；规划，M3 加入依赖） | MVP 免本地模型下载（需联网）；edge-tts 为非官方在线接口，抽象 `TTSEngine` 便于替换 |
@@ -96,9 +99,14 @@ v1 非目标：多用户、云部署、账号体系、远程访问、移动端�
 
 原仓库基于 Spring Boot 3.5 + Spring AI 1.1，已整体清空。转向 Python 的原因是目标形态变化：本项目的难点从「调用云端大模型」变成了本地语音（KWS / VAD / ASR / TTS）、ONNX 推理、向量检索与 Agent 工具循环，这些能力的一手生态都在 Python。Java 做本地音频 ML 要么依赖 JNI/子进程，要么额外维护一套 Python 服务；桌面端已经是 Electron + TypeScript，后端用 WebSocket 解耦后，Java 只剩历史包袱。Spring AI 的强项是云端模型统一抽象，对本地语音与协议级流式控制帮助有限。
 
-### 4.2 为什么不从 LangChain / LangGraph 起步
+### 4.2 为什么选 pydantic-ai 而不是 LangChain / LangGraph
 
-M1 的 Agent 循环本质很小：拼 messages + tools → 流式调用 LLM → 若返回 tool_calls 则执行并追加 tool 消息 → 继续，直到无工具调用。协议要求的 `state` / `token` / `tool_call` / `confirm_request` / `cancel` / `done` 事件时序需要逐个字节可控，框架的抽象层反而让「挂起等待用户确认」「单会话串行与取消」变得别扭，还引入重依赖与快速变动的版本风险。结论：先用官方 `openai` SDK 自写薄循环；当出现多 Agent 协作、复杂分支工作流或评测需求时再评估 LangGraph。
+小Q 的定位是 Manager：自己不直接做复杂任务，而是通过工具管理本机 CLI Agent Worker 完成任务。需要的是「类型化工具 + 依赖注入 + 流式事件 + 可测试」，不需要 LangChain/LangGraph 那样完整的工作流图、记忆/检索链与大量传递依赖。
+
+- **选 `pydantic-ai-slim[openai]`**：轻量（slim 包 + openai extra）、工具参数由类型/Pydantic 校验、`RunContext` 注入 `WorkerManager` 与确认回调、`run_stream_events` 提供文本增量与工具调用/结果事件、`FunctionModel` 可在不访问真实模型的情况下做确定性测试；通过 `OpenAICompatibleProvider` 复用现有 `LITTLEQ_AI_BASE_URL` / `LITTLEQ_AI_MODEL` 配置。
+- **编排仍自研**：`WorkerManager`（子进程生命周期、超时、取消、并发上限、输出截断）、工具权限表、`confirm_request` 挂起与 `cancel` 中断、协议事件映射都在本仓库 `agent/manager.py` 与 `workers/manager.py` 中实现，保持对协议事件时序的完全控制。
+- **放弃 LangChain/LangGraph 起步**：重依赖、抽象层让「挂起等待用户确认」「单会话取消」与协议事件精确映射变别扭；当未来出现多 Worker 复杂分支工作流或评测需求时再评估 LangGraph。
+- **放弃纯手写循环**：模型流式事件、工具调用参数增量解析、多轮 tool-return 循环由 pydantic-ai 承担更稳妥，业务侧只保留薄映射层。
 
 ### 4.3 为什么用 SQLite + sqlite-vec，而不是 Chroma / Qdrant
 
@@ -144,7 +152,7 @@ M1 的 Agent 循环本质很小：拼 messages + tools → 流式调用 LLM → 
 | 阶段 | 内容 | 验收标准（一句话） |
 |---|---|---|
 | M0 骨架 [当前] | FastAPI + Uvicorn、WS 握手与 `ready`、`ping`/`pong`、token 校验 `4401`、`GET /health`、配置加载、SQLite 占位、工具权限枚举与情感模型占位、协议 Pydantic 模型 | 正确 token 连接即收到 `ready` 且 `ping` 得 `pong`，错误 token 被 `4401` 关闭，未知 `type` 回 `unsupported_message` 且连接不断 |
-| M1 Agent 内核与权限 | 文本 `chat`、LLM 流式输出、`token` / `done`、工具注册表与 `safe` 直行、`confirm`/`dangerous` 确认流、`cancel` | 一次文本对话流式结束于 `done`，未授权的 `confirm` 工具绝不执行，`cancel` 能中断当前轮次并回到 `idle` |
+| M1 Agent 内核与权限 | ManagerAgent（pydantic-ai）、本机 `claude` CLI Worker 子进程编排（派发/等待/查询/取消/超时）、`delegate_task` 确认流、`cancel` | 一次文本对话流式结束于 `done`，未确认的 `delegate_task` 绝不启动 Worker，`cancel` 能中断挂起或运行中的轮次并回到 `idle` |
 | M2 记忆 | 会话持久化、事实/画像/摘要抽取、sqlite-vec 检索与注入、开关控制 | 重启后仍能检索到已存事实并注入下一轮提示词，关闭记忆开关后无注入影响 |
 | M3 语音 | KWS「小Q」、silero-vad、SenseVoice ASR、edge-tts 播放、`asr_partial` / `asr_final` 与状态流转 | 语音说「小Q」唤醒后完成一次任务并语音回放，本机实测唤醒 <300ms、首包音频 <2s 并留档数据 |
 | M4 情感与主动性 | 情感状态机随事件更新并注入提示词；可选主动提醒/空闲问候（可配置关闭） | `emotion` 事件随交互变化并改变回复语气，主动行为可关闭且不影响任何权限判定 |

@@ -12,22 +12,23 @@ LittleQ 是一个可语音唤醒、能调用工具完成任务、拥有长期记
 | Web / 通信 | FastAPI + Uvicorn（本机 WebSocket） |
 | 配置 / 协议 | pydantic-settings + Pydantic v2 |
 | 记忆 | SQLite（后续接入 sqlite-vec 向量检索） |
+| Agent 编排 | pydantic-ai（`pydantic-ai-slim[openai]`）+ psutil 管理本机 CLI Worker 子进程 |
 | 语音（规划中） | sherpa-onnx（唤醒 / ASR）、silero-vad、edge-tts / CosyVoice |
 | 质量 | pytest、ruff |
 
 完整选型理由、备选方案与路线图见 [docs/tech-selection.md](docs/tech-selection.md)；与桌面端的通信协议见 [docs/protocol.md](docs/protocol.md)。
 
-## 当前状态（M0 骨架）
+## 当前状态
 
 - [x] 项目初始化：uv 环境、FastAPI 应用、`/health`
-- [x] WebSocket 通信协议 v1：token 鉴权、ping/pong、chat 事件流、cancel
+- [x] WebSocket 通信协议 v1：token 鉴权、ping/pong、chat 事件流、cancel、确认流
 - [x] 模块骨架：Agent 接口与占位实现、工具权限注册表、情感状态、SQLite 消息存储
-- [ ] M1 Agent 内核：LLM 调用、多步循环、工具执行与确认流
+- [x] M1 Agent 内核（核心）：pydantic-ai Manager Agent、本机 CLI Worker 编排（派发/查询/等待/取消）、`delegate_task` 确认后执行
 - [ ] M2 记忆系统：事实 / 画像 / 摘要与向量检索
 - [ ] M3 语音管线：唤醒词 → VAD → ASR → TTS
 - [ ] M4 情感层与主动触发
 
-> 当前 Agent 回复来自占位实现 `PlaceholderAgent`，仅用于验证通信链路，尚未接入真实模型。
+> 默认 `LITTLEQ_AGENT_MODE=placeholder` 使用占位回复；配置真实模型 Key 并设为 `manager` 后启用 Manager Agent。
 
 ## 快速开始
 
@@ -66,6 +67,27 @@ curl http://127.0.0.1:8765/health
 
 WebSocket 地址：`ws://127.0.0.1:8765/ws?token=<token>`，消息格式见 [docs/protocol.md](docs/protocol.md)。
 
+### 启用 Manager Agent（本机 CLI Worker）
+
+小Q 作为 Manager，把具体任务派发给本机已安装的 Agent CLI（当前接入 `claude`，通过 `claude -p` 非交互模式在独立子进程中运行）。Manager 自己只负责理解需求、拆解、派发、等待与汇总结果。
+
+1. 在 `.env` 中配置真实模型（OpenAI 兼容接口）：`LITTLEQ_AI_API_KEY`、`LITTLEQ_AI_BASE_URL`、`LITTLEQ_AI_MODEL`
+2. 设置 `LITTLEQ_AGENT_MODE=manager`
+3. 确认本机 `claude` CLI 已在 PATH 中（可通过 `claude --help` 验证）
+4. 重新启动 `uv run littleq`
+
+Manager 工具与权限：
+
+| 工具 | 权限 | 说明 |
+|---|---|---|
+| `list_workers` | safe | 列出可用 Worker |
+| `delegate_task(worker, task, cwd?)` | confirm | 经用户确认后启动 Worker 子进程执行任务 |
+| `task_status(task_id)` | safe | 查询任务状态、退出码与输出尾部 |
+| `wait_task(task_id, timeout_seconds?)` | safe | 等待任务结束或超时 |
+| `cancel_task(task_id)` | safe | 终止 Worker 进程树并标记取消 |
+
+> Worker 默认以 `--permission-mode acceptEdits`、`--no-session-persistence` 运行，工作目录默认是用户主目录（也可由模型指定）；任务输出只保留尾部 `LITTLEQ_MAX_OUTPUT_CHARS` 个字符。`delegate_task` 在执行前一定会向客户端发送 `confirm_request`，用户拒绝则不启动进程。
+
 ### 测试与代码检查
 
 ```bash
@@ -88,7 +110,9 @@ uv run ruff format --check .
 │   ├── server/
 │   │   ├── app.py            # FastAPI 应用工厂、/health
 │   │   └── ws.py             # /ws WebSocket 处理
-│   ├── agent/                # Agent 接口与占位实现
+│   ├── agent/                # Agent 接口、占位实现、ManagerAgent（pydantic-ai）与工厂
+│   ├── workers/              # 本机 CLI Worker 规格、进程任务管理与默认 claude Worker
+│   ├── logging_setup.py      # 日志配置与 token 脱敏过滤器
 │   ├── tools/                # 工具注册表与权限等级
 │   ├── memory/               # SQLite 消息存储
 │   ├── emotion/              # 情感状态模型
@@ -112,6 +136,10 @@ uv run ruff format --check .
 | `LITTLEQ_AI_API_KEY` | 空 | 模型 API Key（OpenAI 兼容） |
 | `LITTLEQ_AI_BASE_URL` | `https://api.deepseek.com/v1` | 模型服务地址 |
 | `LITTLEQ_AI_MODEL` | `deepseek-chat` | 模型名称 |
+| `LITTLEQ_AGENT_MODE` | `placeholder` | `placeholder` 占位 / `manager` 启用 Manager Agent |
+| `LITTLEQ_WORKER_TIMEOUT_SECONDS` | `600` | 单个 Worker 任务默认超时（秒） |
+| `LITTLEQ_MAX_WORKER_TASKS` | `4` | 同时运行的 Worker 任务上限 |
+| `LITTLEQ_MAX_OUTPUT_CHARS` | `8000` | Worker 输出尾部保留字符数 |
 | `LITTLEQ_LOG_LEVEL` | `INFO` | 日志级别 |
 
 ## 许可证
