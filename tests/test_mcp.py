@@ -15,6 +15,7 @@ from littleq.tools.mcp import (
     CHROME_DEVTOOLS_DANGEROUS_TOOLS,
     CHROME_DEVTOOLS_SAFE_TOOLS,
     DEFAULT_CHROME_DEVTOOLS_ARGS,
+    ResilientMCPToolset,
     build_chrome_devtools_toolset,
     make_mcp_process_tool_call,
     mcp_tool_permission,
@@ -239,6 +240,88 @@ def test_should_fail_closed_when_safety_missing_in_mcp_callback(workdir):
     assert calls == []
     assert "安全审查不可用" in returned
     assert events[1].ok is False
+
+
+class _FakeMCPInner:
+    id = "fake-mcp"
+
+    def __init__(self) -> None:
+        self.count = 0
+        self.exits = 0
+        self.fail_enter = False
+        self.fail_tools = False
+
+    async def __aenter__(self) -> "_FakeMCPInner":
+        if self.fail_enter:
+            raise RuntimeError("mcp failed to start")
+        self.count += 1
+        return self
+
+    async def __aexit__(self, *args: Any) -> None:
+        self.count -= 1
+        self.exits += 1
+
+    async def get_tools(self, ctx: Any) -> dict[str, Any]:
+        if self.fail_tools:
+            raise RuntimeError("list tools failed")
+        return {"snapshot": object()} if self.count > 0 else {}
+
+    async def call_tool(self, name: str, args: dict[str, Any], ctx: Any, tool: Any) -> Any:
+        return "ok"
+
+
+def test_should_reference_count_concurrent_entries_in_resilient_mcp():
+    inner = _FakeMCPInner()
+    wrapper = ResilientMCPToolset(inner)  # type: ignore[arg-type]
+
+    async def run() -> None:
+        await wrapper.__aenter__()
+        await wrapper.__aenter__()
+        assert inner.count == 2
+        await wrapper.__aexit__()
+        assert inner.count == 1
+        assert wrapper.unavailable is False
+        assert len(await wrapper.get_tools(None)) == 1
+        await wrapper.__aexit__()
+        assert inner.count == 0
+        assert inner.exits == 2
+        assert await wrapper.get_tools(None) == {}
+
+    asyncio.run(run())
+
+
+def test_should_degrade_and_release_on_enter_or_tool_listing_failure():
+    inner = _FakeMCPInner()
+    inner.fail_enter = True
+    wrapper = ResilientMCPToolset(inner)  # type: ignore[arg-type]
+
+    async def run_failed_enter() -> None:
+        await wrapper.__aenter__()
+        assert wrapper.unavailable is True
+        assert inner.count == 0
+        assert await wrapper.get_tools(None) == {}
+        await wrapper.__aexit__()
+        assert inner.exits == 0
+        inner.fail_enter = False
+        await wrapper.__aenter__()
+        assert inner.count == 0
+
+    asyncio.run(run_failed_enter())
+
+    inner2 = _FakeMCPInner()
+    inner2.fail_tools = True
+    wrapper2 = ResilientMCPToolset(inner2)  # type: ignore[arg-type]
+
+    async def run_failed_tools() -> None:
+        await wrapper2.__aenter__()
+        assert inner2.count == 1
+        assert await wrapper2.get_tools(None) == {}
+        assert wrapper2.unavailable is True
+        await wrapper2.__aexit__()
+        assert inner2.count == 0
+        assert inner2.exits == 1
+
+    asyncio.run(run_failed_tools())
 
 
 def test_should_execute_safe_mcp_tool_without_authorization(workdir):

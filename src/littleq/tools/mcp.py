@@ -116,7 +116,7 @@ class ResilientMCPToolset(AbstractToolset[Any]):
 
     def __init__(self, inner: MCPToolset) -> None:
         self._inner = inner
-        self._entered = False
+        self._entries = 0
         self._unavailable = False
 
     @property
@@ -134,16 +134,15 @@ class ResilientMCPToolset(AbstractToolset[Any]):
             await self._inner.__aenter__()
         except Exception as exc:
             self._unavailable = True
-            self._entered = False
             logger.warning("chrome-devtools MCP 连接失败，浏览器工具已降级：%s", exc)
             return self
-        self._entered = True
+        self._entries += 1
         return self
 
     async def __aexit__(self, *args: Any) -> bool | None:
-        if not self._entered:
+        if self._entries <= 0:
             return None
-        self._entered = False
+        self._entries -= 1
         try:
             return await self._inner.__aexit__(*args)
         except Exception:
@@ -151,7 +150,7 @@ class ResilientMCPToolset(AbstractToolset[Any]):
             return None
 
     async def get_tools(self, ctx: RunContext[Any]) -> dict[str, ToolsetTool[Any]]:
-        if self._unavailable or not self._entered:
+        if self._unavailable or self._entries <= 0:
             return {}
         try:
             return await self._inner.get_tools(ctx)

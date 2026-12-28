@@ -82,10 +82,13 @@ class AgentTeam:
 def _truncate_middle(text: str, limit: int) -> str:
     if len(text) <= limit:
         return text
-    head = limit // 2
-    tail = limit - head
-    omitted = len(text) - limit
-    return f"{text[:head]}…[已截断 {omitted} 字符]…{text[-tail:]}"
+    marker = "…[已截断]…"
+    if limit <= len(marker):
+        return text[:limit]
+    budget = limit - len(marker)
+    head = budget // 2
+    tail = budget - head
+    return f"{text[:head]}{marker}{text[-tail:] if tail else ''}"
 
 
 def build_safety_prompt(action: str, description: str, arguments: dict[str, Any]) -> str:
