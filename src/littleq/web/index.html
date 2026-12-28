@@ -15,7 +15,7 @@
   <body>
     <a class="skip-link" href="#chat-log">跳到对话</a>
 
-    <div id="app" class="app" data-conn="disconnected" data-mobile-view="chat">
+    <div id="app" class="app" data-conn="disconnected" data-mobile-view="chat" data-mode="chat">
       <header class="topbar">
         <div class="topbar-inner">
           <div class="brand">
@@ -31,6 +31,11 @@
               <p class="brand-tagline">数字生命 · 活在电脑里</p>
             </div>
           </div>
+
+          <nav class="mode-nav" aria-label="模式切换">
+            <button type="button" class="mode-nav-btn is-active" data-mode="chat" aria-pressed="true" aria-controls="chat-workspace">对话</button>
+            <button type="button" class="mode-nav-btn" data-mode="memory" aria-pressed="false" aria-controls="memory-workspace">记忆</button>
+          </nav>
 
           <div id="vital-state" class="topbar-state" data-state="idle">
             <span class="state-icon" aria-hidden="true">
@@ -132,9 +137,10 @@
         <button type="button" class="view-tab is-active" data-view="chat" aria-controls="chat-panel" aria-pressed="true">对话</button>
         <button type="button" class="view-tab" data-view="team" aria-controls="agent-team" aria-pressed="false">团队</button>
         <button type="button" class="view-tab" data-view="activity" aria-controls="activity-panel" aria-pressed="false">轨迹</button>
+        <button type="button" class="view-tab" data-view="memory" aria-controls="memory-workspace" aria-pressed="false">记忆</button>
       </nav>
 
-      <main class="workspace">
+      <main id="chat-workspace" class="workspace chat-workspace">
         <aside id="agent-team" class="panel agent-panel" aria-labelledby="team-title">
           <header class="panel-head">
             <div class="panel-heading">
@@ -276,6 +282,29 @@
                 <span class="agent-status-text">空闲</span>
               </span>
             </li>
+
+            <li id="agent-memory" class="agent-cell" data-agent="memory" data-status="idle" title="记忆管理：检索、写入与整理长期记忆">
+              <span class="agent-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                  <ellipse cx="12" cy="5.5" rx="7" ry="2.6" />
+                  <path d="M5 5.5v6.2c0 1.44 3.13 2.6 7 2.6s7-1.16 7-2.6V5.5" />
+                  <path d="M5 11.7V18c0 1.44 3.13 2.6 7 2.6s7-1.16 7-2.6v-6.3" />
+                </svg>
+              </span>
+              <span class="agent-identity">
+                <span class="agent-name">记忆管理</span>
+                <span class="agent-tag">Memory</span>
+              </span>
+              <span class="agent-status">
+                <span class="agent-status-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="8.5" />
+                    <path d="M8.5 12h7" />
+                  </svg>
+                </span>
+                <span class="agent-status-text">空闲</span>
+              </span>
+            </li>
           </ul>
           <p id="agent-live" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></p>
 
@@ -383,6 +412,213 @@
           </div>
         </aside>
       </main>
+
+      <main id="memory-workspace" class="workspace memory-workspace" aria-label="记忆管理" data-pane="list" hidden>
+        <section class="panel memory-list-panel" aria-labelledby="memory-list-title">
+          <header class="panel-head memory-list-head">
+            <div class="memory-list-heading">
+              <h2 id="memory-list-title" tabindex="-1">记忆库</h2>
+              <p id="memory-counts" class="memory-counts">表层 — · 深层 —</p>
+            </div>
+            <div class="memory-head-actions">
+              <button id="memory-refresh" type="button" class="icon-btn" aria-label="刷新记忆" title="刷新记忆">
+                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M20 12a8 8 0 1 1-2.34-5.66" />
+                  <path d="M20 4v4.5h-4.5" />
+                </svg>
+              </button>
+              <button id="memory-new" type="button" class="btn btn-primary">新建记忆</button>
+            </div>
+          </header>
+
+          <div class="memory-controls">
+            <div class="field memory-search-field">
+              <label for="memory-search">搜索记忆</label>
+              <div class="memory-search-wrap">
+                <svg class="memory-search-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="11" cy="11" r="6.5" />
+                  <path d="m16 16 4.5 4.5" />
+                </svg>
+                <input id="memory-search" type="search" name="memory-search" maxlength="200" placeholder="按内容或标题查找…" autocomplete="off" autocapitalize="off" spellcheck="false" />
+                <button id="memory-search-clear" type="button" class="icon-btn memory-search-clear" aria-label="清除搜索" title="清除搜索" hidden>
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="m6 6 12 12M18 6 6 18" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+            <div class="memory-filter" role="group" aria-label="按层级筛选">
+              <button type="button" class="memory-filter-btn is-active" data-layer="" aria-pressed="true">全部 <span id="memory-filter-all-count" class="memory-filter-count">—</span></button>
+              <button type="button" class="memory-filter-btn" data-layer="surface" aria-pressed="false">表层 <span id="memory-filter-surface-count" class="memory-filter-count">—</span></button>
+              <button type="button" class="memory-filter-btn" data-layer="deep" aria-pressed="false">深层 <span id="memory-filter-deep-count" class="memory-filter-count">—</span></button>
+            </div>
+          </div>
+
+          <div id="memory-list-area" class="memory-list-area">
+            <p id="memory-list-live" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></p>
+            <div id="memory-list-skeleton" class="memory-skeleton" aria-hidden="true" hidden>
+              <div class="memory-skeleton-row">
+                <span class="sk-line sk-badge"></span>
+                <span class="sk-line sk-title"></span>
+                <span class="sk-line sk-preview"></span>
+                <span class="sk-line sk-meta"></span>
+              </div>
+              <div class="memory-skeleton-row">
+                <span class="sk-line sk-badge"></span>
+                <span class="sk-line sk-title"></span>
+                <span class="sk-line sk-preview"></span>
+                <span class="sk-line sk-meta"></span>
+              </div>
+              <div class="memory-skeleton-row">
+                <span class="sk-line sk-badge"></span>
+                <span class="sk-line sk-title"></span>
+                <span class="sk-line sk-preview"></span>
+                <span class="sk-line sk-meta"></span>
+              </div>
+              <div class="memory-skeleton-row">
+                <span class="sk-line sk-badge"></span>
+                <span class="sk-line sk-title"></span>
+                <span class="sk-line sk-preview"></span>
+                <span class="sk-line sk-meta"></span>
+              </div>
+            </div>
+            <ul id="memory-list" class="memory-list" aria-labelledby="memory-list-title" hidden></ul>
+            <div id="memory-list-state" class="memory-state" hidden>
+              <p id="memory-state-title" class="memory-state-title"></p>
+              <p id="memory-state-text" class="memory-state-text"></p>
+              <div id="memory-state-actions" class="memory-state-actions"></div>
+            </div>
+          </div>
+          <p id="memory-limit-hint" class="memory-limit-hint" hidden></p>
+        </section>
+
+        <section class="panel memory-detail-panel" aria-labelledby="memory-detail-title">
+          <header class="panel-head memory-detail-head">
+            <button id="memory-back" type="button" class="btn btn-quiet btn-small memory-back">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M19 12H5M11 6l-6 6 6 6" />
+              </svg>
+              <span>返回列表</span>
+            </button>
+            <div class="memory-detail-heading">
+              <h2 id="memory-detail-title">记忆详情</h2>
+              <p id="memory-detail-sub" class="panel-meta"></p>
+            </div>
+            <div class="memory-detail-status">
+              <span id="memory-dirty" class="memory-dirty" hidden>未保存</span>
+              <span id="memory-save-status" class="memory-save-status" role="status" aria-live="polite" aria-atomic="true"></span>
+            </div>
+          </header>
+
+          <div id="memory-detail-body" class="memory-detail-body">
+            <div id="memory-detail-empty" class="memory-state memory-detail-state">
+              <p class="memory-state-title">还没有选中记忆</p>
+              <p class="memory-state-text">从左侧选择一条记忆，或新建一条。</p>
+            </div>
+
+            <div id="memory-detail-auth" class="memory-state memory-detail-state" hidden>
+              <p id="memory-detail-auth-title" class="memory-state-title"></p>
+              <p id="memory-detail-auth-text" class="memory-state-text"></p>
+              <p id="memory-detail-auth-note" class="field-help" hidden></p>
+              <div id="memory-detail-auth-actions" class="memory-state-actions"></div>
+            </div>
+
+            <form id="memory-form" class="memory-form" novalidate hidden>
+              <div id="memory-error-summary" class="memory-error-summary" role="alert" tabindex="-1" hidden>
+                <p class="memory-error-summary-title">请检查以下问题</p>
+                <ul id="memory-error-list" class="memory-error-list"></ul>
+              </div>
+              <p id="memory-form-error" class="memory-form-error" role="alert" hidden></p>
+
+              <fieldset id="memory-fields" class="memory-fields">
+                <fieldset id="memory-layer-field" class="memory-fieldset">
+                  <legend class="field-label">层级</legend>
+                  <div id="memory-layer-choice" class="memory-layer-choice">
+                    <label class="seg-option">
+                      <input type="radio" name="memory-layer" value="surface" checked />
+                      <span>表层记忆</span>
+                    </label>
+                    <label class="seg-option">
+                      <input type="radio" name="memory-layer" value="deep" />
+                      <span>深层记忆</span>
+                    </label>
+                  </div>
+                  <p id="memory-layer-readonly" class="memory-readonly-line" hidden>
+                    <span id="memory-layer-badge" class="memory-badge memory-badge-surface">表层</span>
+                    <span class="field-help">层级创建后不可更改；如需转换请新建并删除旧记忆</span>
+                  </p>
+                </fieldset>
+
+                <div id="memory-title-field" class="field" hidden>
+                  <div class="memory-field-head">
+                    <label for="memory-title">标题</label>
+                  </div>
+                  <input id="memory-title" name="title" type="text" maxlength="80" autocomplete="off" placeholder="用一句话概括这条深层记忆" aria-describedby="memory-title-help memory-title-error" />
+                  <p id="memory-title-help" class="field-help">显示在列表里，方便快速辨认。</p>
+                  <p id="memory-title-error" class="field-error" hidden></p>
+                </div>
+
+                <div class="field">
+                  <div class="memory-field-head">
+                    <label for="memory-content" id="memory-content-label">表层摘要</label>
+                    <span id="memory-content-count" class="field-counter num">0 / 120</span>
+                  </div>
+                  <textarea id="memory-content" name="content" rows="3" maxlength="120" aria-describedby="memory-content-help memory-content-error"></textarea>
+                  <p id="memory-content-help" class="field-help">一句话或几个字，作为深层记忆的精简总结</p>
+                  <p id="memory-content-error" class="field-error" hidden></p>
+                </div>
+
+                <div class="field">
+                  <label for="memory-importance">重要度</label>
+                  <select id="memory-importance" name="importance">
+                    <option value="1">1 · 低</option>
+                    <option value="2">2</option>
+                    <option value="3" selected>3 · 中</option>
+                    <option value="4">4</option>
+                    <option value="5">5 · 高</option>
+                  </select>
+                  <p id="memory-importance-help" class="field-help">数字越大，小Q 在回忆时越优先想起。</p>
+                </div>
+
+                <div id="memory-deep-links-field" class="field" hidden>
+                  <span class="field-label" id="memory-deep-links-label">关联深层记忆</span>
+                  <div id="memory-deep-links" class="memory-check-list" role="group" aria-labelledby="memory-deep-links-label" tabindex="-1"></div>
+                  <p id="memory-deep-links-empty" class="field-help" hidden>还没有深层记忆可关联</p>
+                </div>
+
+                <div id="memory-surface-links-field" class="field" hidden>
+                  <span class="field-label">关联的表层记忆</span>
+                  <ul id="memory-surface-links" class="memory-linked-list"></ul>
+                  <p id="memory-surface-links-empty" class="field-help" hidden>暂无表层记忆关联</p>
+                </div>
+              </fieldset>
+
+              <dl id="memory-meta" class="memory-meta" hidden>
+                <div>
+                  <dt>ID</dt>
+                  <dd id="memory-meta-id"></dd>
+                </div>
+                <div>
+                  <dt>创建时间</dt>
+                  <dd id="memory-meta-created"></dd>
+                </div>
+                <div>
+                  <dt>更新时间</dt>
+                  <dd id="memory-meta-updated"></dd>
+                </div>
+              </dl>
+
+              <footer class="memory-form-actions">
+                <button id="memory-delete" type="button" class="btn btn-quiet memory-delete" hidden>删除记忆</button>
+                <div class="memory-form-actions-right">
+                  <button id="memory-reset" type="button" class="btn btn-quiet">重置</button>
+                  <button id="memory-save" type="submit" class="btn btn-primary">创建记忆</button>
+                </div>
+              </footer>
+            </form>
+          </div>
+        </section>
+      </main>
       <div id="drawer-backdrop" class="drawer-backdrop" hidden></div>
     </div>
 
@@ -429,6 +665,27 @@
         <button id="confirm-approve" type="button" class="btn btn-primary">批准</button>
       </div>
       <p class="dialog-hint">按 Esc 将拒绝此操作。</p>
+    </dialog>
+
+    <dialog id="memory-dialog" class="confirm-dialog memory-dialog" tabindex="-1" aria-labelledby="memory-dialog-title" aria-describedby="memory-dialog-desc">
+      <div class="dialog-head">
+        <span class="dialog-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 4 3 20h18L12 4Z" />
+            <path d="M12 10v4" />
+            <circle cx="12" cy="16.8" r="0.7" fill="currentColor" stroke="none" />
+          </svg>
+        </span>
+        <div>
+          <h2 id="memory-dialog-title">需要确认</h2>
+        </div>
+      </div>
+      <p id="memory-dialog-desc" class="confirm-desc"></p>
+      <div class="dialog-actions">
+        <button id="memory-dialog-cancel" type="button" class="btn btn-quiet">取消</button>
+        <button id="memory-dialog-confirm" type="button" class="btn btn-primary">确认</button>
+      </div>
+      <p class="dialog-hint">按 Esc 取消。</p>
     </dialog>
 
     <div id="sr-announcer" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>

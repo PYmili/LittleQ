@@ -73,3 +73,18 @@ def test_should_serve_health_when_ui_mounted(client):
     response = client.get("/health")
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
+
+
+def test_should_include_memory_workspace_in_ui(client):
+    body = client.get("/ui/").text
+    assert 'id="memory-workspace"' in body
+    assert 'data-view="memory"' in body
+    assert 'data-agent="memory"' in body
+    assert 'id="memory-dialog"' in body
+
+
+def test_should_use_memory_api_in_ui_app(client):
+    body = client.get("/ui/app.js").text
+    assert "/api/memories" in body
+    assert "Authorization" in body
+    assert "Bearer" in body
