@@ -1,0 +1,119 @@
+# LittleQ
+
+> 小Q（LittleQ）——个人 AI Agent 后端（Python）
+
+LittleQ 是一个可语音唤醒、能调用工具完成任务、拥有长期记忆与模拟情感状态的个人 AI Agent。本仓库只包含 **Python 后端（Agent 大脑）**；Electron 桌面端位于 [LittleQ-Desktop](https://github.com/PYmili/LittleQ-Desktop)。
+
+## 技术栈
+
+| 层 | 技术 |
+|---|---|
+| 语言 / 包管理 | Python 3.12（uv 管理）+ [uv](https://docs.astral.sh/uv/) |
+| Web / 通信 | FastAPI + Uvicorn（本机 WebSocket） |
+| 配置 / 协议 | pydantic-settings + Pydantic v2 |
+| 记忆 | SQLite（后续接入 sqlite-vec 向量检索） |
+| 语音（规划中） | sherpa-onnx（唤醒 / ASR）、silero-vad、edge-tts / CosyVoice |
+| 质量 | pytest、ruff |
+
+完整选型理由、备选方案与路线图见 [docs/tech-selection.md](docs/tech-selection.md)；与桌面端的通信协议见 [docs/protocol.md](docs/protocol.md)。
+
+## 当前状态（M0 骨架）
+
+- [x] 项目初始化：uv 环境、FastAPI 应用、`/health`
+- [x] WebSocket 通信协议 v1：token 鉴权、ping/pong、chat 事件流、cancel
+- [x] 模块骨架：Agent 接口与占位实现、工具权限注册表、情感状态、SQLite 消息存储
+- [ ] M1 Agent 内核：LLM 调用、多步循环、工具执行与确认流
+- [ ] M2 记忆系统：事实 / 画像 / 摘要与向量检索
+- [ ] M3 语音管线：唤醒词 → VAD → ASR → TTS
+- [ ] M4 情感层与主动触发
+
+> 当前 Agent 回复来自占位实现 `PlaceholderAgent`，仅用于验证通信链路，尚未接入真实模型。
+
+## 快速开始
+
+### 环境要求
+
+- Python 3.12（`uv` 会自动使用 `.python-version` 指定的版本）
+- [uv](https://docs.astral.sh/uv/)
+
+### 安装与运行
+
+```bash
+# 安装依赖并创建 .venv
+uv sync
+
+# 可选：复制环境变量模板并按需修改
+cp .env.example .env
+
+# 启动服务（默认 127.0.0.1:8765）
+uv run littleq
+```
+
+启动后会向标准输出打印一行就绪信息，桌面端主进程据此获取端口与随机 token：
+
+```json
+{"event": "ready", "host": "127.0.0.1", "port": 8765, "token": "..."}
+```
+
+若在 `.env` 中显式配置了 `LITTLEQ_AUTH_TOKEN`，则使用该固定 token。
+
+### 健康检查与连接
+
+```bash
+curl http://127.0.0.1:8765/health
+# {"status":"ok","version":"0.1.0"}
+```
+
+WebSocket 地址：`ws://127.0.0.1:8765/ws?token=<token>`，消息格式见 [docs/protocol.md](docs/protocol.md)。
+
+### 测试与代码检查
+
+```bash
+uv run pytest -q
+uv run ruff check .
+uv run ruff format --check .
+```
+
+## 项目结构
+
+```
+.
+├── docs/
+│   ├── tech-selection.md     # 技术选型文档
+│   └── protocol.md           # 与桌面端的 WebSocket 协议 v1
+├── src/littleq/
+│   ├── __main__.py           # 启动入口（打印就绪信息 + 启动 uvicorn）
+│   ├── config.py             # pydantic-settings 配置
+│   ├── protocol.py           # 协议消息模型与枚举
+│   ├── server/
+│   │   ├── app.py            # FastAPI 应用工厂、/health
+│   │   └── ws.py             # /ws WebSocket 处理
+│   ├── agent/                # Agent 接口与占位实现
+│   ├── tools/                # 工具注册表与权限等级
+│   ├── memory/               # SQLite 消息存储
+│   ├── emotion/              # 情感状态模型
+│   └── voice/                # 语音管线（预留）
+├── tests/
+├── .env.example
+├── pyproject.toml
+└── uv.lock
+```
+
+## 配置
+
+所有配置项均通过 `LITTLEQ_` 前缀的环境变量或 `.env` 设置，示例见 [.env.example](.env.example)。
+
+| 配置项 | 默认值 | 说明 |
+|---|---|---|
+| `LITTLEQ_HOST` | `127.0.0.1` | 监听地址（仅本机） |
+| `LITTLEQ_PORT` | `8765` | 监听端口 |
+| `LITTLEQ_AUTH_TOKEN` | 空（启动时随机生成） | WebSocket 鉴权 token |
+| `LITTLEQ_DATA_DIR` | `~/.littleq` | 本地数据目录 |
+| `LITTLEQ_AI_API_KEY` | 空 | 模型 API Key（OpenAI 兼容） |
+| `LITTLEQ_AI_BASE_URL` | `https://api.deepseek.com/v1` | 模型服务地址 |
+| `LITTLEQ_AI_MODEL` | `deepseek-chat` | 模型名称 |
+| `LITTLEQ_LOG_LEVEL` | `INFO` | 日志级别 |
+
+## 许可证
+
+[MIT](LICENSE)

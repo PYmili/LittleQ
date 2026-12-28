@@ -1,0 +1,80 @@
+# AGENTS.md - LittleQ 项目指南
+
+本文档为在此代码库中工作的 AI 编码代理提供指南。
+
+## 项目概述
+
+LittleQ（小Q）是一个可语音唤醒、能调用工具完成任务、拥有长期记忆与模拟情感状态的个人 AI Agent，使用 Python 3.12 与 uv 管理。本仓库只包含 Python 端（Agent 大脑）；Electron 桌面端在独立仓库 [LittleQ-Desktop](https://github.com/PYmili/LittleQ-Desktop)，双方通过本机 WebSocket 通信，协议见 `docs/protocol.md`。
+
+## 构建/测试/运行命令
+
+```bash
+uv sync                        # 安装依赖（首次/依赖变更后）
+uv run littleq                 # 启动后端服务（默认 127.0.0.1:8765）
+uv run pytest -q               # 运行全部测试
+uv run pytest tests/test_server.py::test_health  # 运行单个测试
+uv run pytest -k websocket     # 按名称筛选
+uv run ruff check .            # 静态检查
+uv run ruff format .           # 格式化
+uv run ruff format --check .   # 格式检查
+```
+
+- 项目固定使用 Python 3.12（见 `.python-version`）。系统默认的 3.14 过新，暂不用于本项目；3.12 对音频/ML 周边与打包生态更稳（详见 `docs/tech-selection.md` §4.5）。
+- 不要在没有用户允许的情况下长时间运行服务；调试可用短时启动或 pytest 的 TestClient。
+
+## 项目结构
+
+```
+src/littleq/
+├── __main__.py         # 启动入口：打印 ready JSON 行 + 启动 uvicorn
+├── config.py           # Settings（LITTLEQ_ 前缀环境变量 / .env）
+├── protocol.py         # 协议消息模型（Pydantic v2）与枚举
+├── server/             # FastAPI 应用与 WebSocket 连接处理
+├── agent/              # AgentService 接口与占位实现（后续真实循环）
+├── tools/              # 工具注册表与权限等级
+├── memory/             # SQLite 记忆存储
+├── emotion/            # 情感状态模型
+└── voice/              # 语音管线（预留）
+tests/                  # pytest 测试（镜像 src 结构）
+docs/
+├── tech-selection.md   # 技术选型与路线图
+└── protocol.md         # 与桌面端的通信协议 v1
+```
+
+## 代码风格指南
+
+- 使用类型标注；数据模型优先使用 Pydantic v2 `BaseModel` 或 `dataclass`。
+- 命名：模块/函数/变量 `snake_case`，类 `PascalCase`，常量 `UPPER_SNAKE_CASE`。
+- 导入顺序：stdlib → 第三方（fastapi/pydantic 等）→ 本项目 `littleq.*`，组间空一行。
+- 保持方法简短、单一职责、尽早返回；避免魔法数字。
+- 代码自解释，不写多余注释；必要的说明写进 docstring。
+- 错误处理：面向客户端的错误用协议中的 `error` 事件（带 `code` 与 `message`），不要让单个坏消息打断连接。
+- 日志使用标准库 `logging`，`%s` 占位符，不要字符串拼接。
+
+## 安全约定
+
+- 服务只监听 `127.0.0.1`；WebSocket 必须校验 token（`hmac.compare_digest`），失败以 `4401` 关闭。
+- 每个工具必须声明权限等级：`safe`（直接执行）、`confirm`（执行但需提示）、`dangerous`（必须经用户确认）；工具执行层不得绕过权限检查。
+- 不把密钥、token 写入日志或提交到仓库。
+
+## 协议变更流程
+
+协议是 Python 端与桌面端的契约。新增/修改事件类型时必须同步更新：
+
+1. `docs/protocol.md`
+2. `src/littleq/protocol.py`
+3. 桌面端仓库的协议类型定义
+4. 相关测试
+
+## 测试规范
+
+- 使用 pytest + FastAPI `TestClient`（含 WebSocket 测试）。
+- 测试方法命名：`test_should_<expected>_when_<condition>`（英文可读）。
+- 覆盖协议解析、事件序列与权限相关的关键路径。
+- 占位实现（如 `PlaceholderAgent`）必须明确标注，测试不依赖真实 LLM 调用。
+
+## 注意事项
+
+1. 不要添加多余依赖；新依赖需先说明理由并同步更新选型文档。
+2. 语音/记忆/情感模块先在骨架中留好边界，按路线图逐步实现，不要一次性过度设计。
+3. 桌面端 UI 与 Electron 相关代码不要放进本仓库。
