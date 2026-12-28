@@ -1,7 +1,7 @@
 # 网页端排版重设计 验收报告
 
 - 日期：2026-12-28
-- 分支：`feat/web-layout-redesign`（基线 `main @ 6ffe272`，提交 `8fa346f`、`b60d804` 及审查修复）
+- 分支：`feat/web-layout-redesign`（基线 `main @ 6ffe272`，提交 `8fa346f`、`b60d804`、`6972f89`、`ba39066`；状态：已合并，PR [#6](https://github.com/PYmili/LittleQ/pull/6)，merge commit `e0df023`）
 - 设计规格：[开发计划](../plans/web-layout-redesign.md)
 
 ## 设计方向与取舍

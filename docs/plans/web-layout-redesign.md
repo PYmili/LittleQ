@@ -2,7 +2,7 @@
 
 > 分支：`feat/web-layout-redesign`
 > 基线：`main @ 6ffe272`
-> 状态：验收通过 / 待合并（PR [#6](https://github.com/PYmili/LittleQ/pull/6)）
+> 状态：已合并（PR [#6](https://github.com/PYmili/LittleQ/pull/6)，merge commit `e0df023`）
 > 结果：[验收报告](../reports/web-layout-redesign.md)
 
 ## 1. 目标
