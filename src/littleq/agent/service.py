@@ -1,7 +1,7 @@
 import asyncio
 import uuid
-from collections.abc import AsyncIterator
-from typing import Protocol
+from collections.abc import AsyncIterator, Awaitable, Callable
+from typing import Any, Protocol
 
 from littleq.emotion.state import EmotionState
 from littleq.protocol import (
@@ -12,9 +12,16 @@ from littleq.protocol import (
     Token,
 )
 
+ConfirmFn = Callable[[str, str, str, dict[str, Any]], Awaitable[bool]]
+
 
 class AgentService(Protocol):
-    def chat(self, session_id: str, text: str) -> AsyncIterator[ServerEvent]: ...
+    def chat(
+        self,
+        session_id: str,
+        text: str,
+        confirm: ConfirmFn | None = None,
+    ) -> AsyncIterator[ServerEvent]: ...
 
 
 PLACEHOLDER_REPLY = (
@@ -25,7 +32,12 @@ PLACEHOLDER_REPLY = (
 class PlaceholderAgent:
     """占位 Agent，后续由真实 Agent 循环替换。"""
 
-    async def chat(self, session_id: str, text: str) -> AsyncIterator[ServerEvent]:
+    async def chat(
+        self,
+        session_id: str,
+        text: str,
+        confirm: ConfirmFn | None = None,
+    ) -> AsyncIterator[ServerEvent]:
         yield State(session_id=session_id, state=AgentState.THINKING)
         yield EmotionState().to_event(session_id)
         for chunk in _chunk_text(PLACEHOLDER_REPLY, 8):

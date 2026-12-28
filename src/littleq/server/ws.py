@@ -2,17 +2,20 @@ import asyncio
 import hmac
 import json
 import logging
+from typing import Any
 
 from fastapi import APIRouter, WebSocket
 from pydantic import ValidationError
 
-from littleq.agent.service import AgentService, PlaceholderAgent
+from littleq.agent.factory import create_agent
+from littleq.agent.service import AgentService, ConfirmFn
 from littleq.config import Settings
 from littleq.protocol import (
     AgentState,
     Cancel,
     Chat,
     ClientMessage,
+    ConfirmRequest,
     ConfirmResponse,
     Error,
     Ping,
@@ -134,9 +137,37 @@ class Connection:
         if not task.cancelled():
             task.exception()
 
+    def _confirm_callback(self, session_id: str) -> ConfirmFn:
+        async def confirm(
+            call_id: str,
+            tool: str,
+            description: str,
+            arguments: dict[str, Any],
+        ) -> bool:
+            future: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
+            key = (session_id, call_id)
+            self._pending[key] = future
+            try:
+                await self.send(
+                    ConfirmRequest(
+                        session_id=session_id,
+                        call_id=call_id,
+                        tool=tool,
+                        description=description,
+                        arguments=arguments,
+                    )
+                )
+                return await future
+            finally:
+                if self._pending.get(key) is future:
+                    self._pending.pop(key, None)
+
+        return confirm
+
     async def _run_chat(self, session_id: str, text: str) -> None:
+        confirm = self._confirm_callback(session_id)
         try:
-            async for event in self.agent.chat(session_id, text):
+            async for event in self.agent.chat(session_id, text, confirm):
                 await self.send(event)
         except asyncio.CancelledError:
             raise
@@ -177,7 +208,7 @@ def _format_validation(exc: ValidationError) -> str:
 
 def create_ws_router(settings: Settings, agent: AgentService | None = None) -> APIRouter:
     router = APIRouter()
-    agent_service = agent or PlaceholderAgent()
+    agent_service = agent or create_agent(settings)
 
     @router.websocket("/ws")
     async def websocket_endpoint(websocket: WebSocket) -> None:

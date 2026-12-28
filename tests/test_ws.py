@@ -4,12 +4,12 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from littleq.protocol import AgentState, State, Token
+from littleq.protocol import AgentState, Done, State, Token
 from littleq.server.app import create_app
 
 
 class EndlessAgent:
-    async def chat(self, session_id: str, text: str):
+    async def chat(self, session_id: str, text: str, confirm=None):
         yield State(session_id=session_id, state=AgentState.THINKING)
         index = 0
         while True:
@@ -19,9 +19,22 @@ class EndlessAgent:
 
 
 class FailingAgent:
-    async def chat(self, session_id: str, text: str):
+    async def chat(self, session_id: str, text: str, confirm=None):
         yield State(session_id=session_id, state=AgentState.THINKING)
         raise RuntimeError("boom")
+
+
+class ConfirmingAgent:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str, str, dict]] = []
+
+    async def chat(self, session_id: str, text: str, confirm=None):
+        yield State(session_id=session_id, state=AgentState.THINKING)
+        approved = await confirm("call-1", "delegate_task", "run task", {"worker": "fake"})
+        self.calls.append(("delegate_task", "run task", str(approved), {"worker": "fake"}))
+        yield Token(session_id=session_id, text=f"approved={approved}")
+        yield State(session_id=session_id, state=AgentState.IDLE)
+        yield Done(session_id=session_id, message_id="m-1")
 
 
 def _receive_until(websocket, event_type: str) -> list[dict]:
@@ -235,5 +248,102 @@ def test_ws_agent_failure_sends_idle_and_error_without_closing(settings):
         assert events[2]["code"] == "internal_error"
         assert events[2]["message"] == "boom"
 
+        websocket.send_json({"type": "ping"})
+        assert websocket.receive_json() == {"type": "pong"}
+
+
+def test_ws_confirm_flow_approves(settings):
+    agent = ConfirmingAgent()
+    client = TestClient(create_app(settings, agent=agent))
+    with client.websocket_connect(f"/ws?token={settings.token}") as websocket:
+        websocket.receive_json()
+        websocket.send_json({"type": "chat", "session_id": "s-1", "text": "go"})
+        assert websocket.receive_json() == {
+            "type": "state",
+            "session_id": "s-1",
+            "state": "thinking",
+        }
+        request = websocket.receive_json()
+        assert request == {
+            "type": "confirm_request",
+            "session_id": "s-1",
+            "call_id": "call-1",
+            "tool": "delegate_task",
+            "description": "run task",
+            "arguments": {"worker": "fake"},
+        }
+        websocket.send_json(
+            {
+                "type": "confirm_response",
+                "session_id": "s-1",
+                "call_id": "call-1",
+                "approved": True,
+            }
+        )
+        assert websocket.receive_json() == {
+            "type": "token",
+            "session_id": "s-1",
+            "text": "approved=True",
+        }
+        assert websocket.receive_json() == {"type": "state", "session_id": "s-1", "state": "idle"}
+        assert websocket.receive_json()["type"] == "done"
+    assert agent.calls == [("delegate_task", "run task", "True", {"worker": "fake"})]
+
+
+def test_ws_confirm_response_must_match_session(settings):
+    client = TestClient(create_app(settings, agent=ConfirmingAgent()))
+    with client.websocket_connect(f"/ws?token={settings.token}") as websocket:
+        websocket.receive_json()
+        websocket.send_json({"type": "chat", "session_id": "s-1", "text": "go"})
+        websocket.receive_json()
+        websocket.receive_json()
+
+        websocket.send_json(
+            {
+                "type": "confirm_response",
+                "session_id": "s-2",
+                "call_id": "call-1",
+                "approved": True,
+            }
+        )
+        websocket.send_json({"type": "ping"})
+        assert websocket.receive_json() == {"type": "pong"}
+
+        websocket.send_json(
+            {
+                "type": "confirm_response",
+                "session_id": "s-1",
+                "call_id": "call-1",
+                "approved": False,
+            }
+        )
+        assert websocket.receive_json()["text"] == "approved=False"
+        assert websocket.receive_json()["state"] == "idle"
+        assert websocket.receive_json()["type"] == "done"
+
+
+def test_ws_cancel_while_waiting_confirmation(settings):
+    client = TestClient(create_app(settings, agent=ConfirmingAgent()))
+    with client.websocket_connect(f"/ws?token={settings.token}") as websocket:
+        websocket.receive_json()
+        websocket.send_json({"type": "chat", "session_id": "s-1", "text": "go"})
+        websocket.receive_json()
+        websocket.receive_json()
+
+        websocket.send_json({"type": "cancel", "session_id": "s-1"})
+        state = websocket.receive_json()
+        error = websocket.receive_json()
+        assert state == {"type": "state", "session_id": "s-1", "state": "idle"}
+        assert error["type"] == "error"
+        assert error["code"] == "cancelled"
+
+        websocket.send_json(
+            {
+                "type": "confirm_response",
+                "session_id": "s-1",
+                "call_id": "call-1",
+                "approved": True,
+            }
+        )
         websocket.send_json({"type": "ping"})
         assert websocket.receive_json() == {"type": "pong"}

@@ -1,0 +1,332 @@
+import asyncio
+import json
+import sys
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from pydantic_ai import models
+from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
+
+from littleq.agent.factory import create_agent
+from littleq.agent.manager import ManagerAgent
+from littleq.agent.service import PlaceholderAgent
+from littleq.config import Settings
+from littleq.protocol import Token, ToolCall, ToolResult
+from littleq.server.app import create_app
+from littleq.workers.manager import WorkerManager
+from littleq.workers.spec import WorkerSpec
+
+models.ALLOW_MODEL_REQUESTS = False
+
+
+def _tool_returns(messages) -> list:
+    returns = []
+    for message in messages:
+        for part in getattr(message, "parts", []):
+            if getattr(part, "part_kind", "") == "tool-return":
+                returns.append(part)
+    return returns
+
+
+def _content_dict(content) -> dict:
+    if isinstance(content, dict):
+        return content
+    if isinstance(content, str):
+        try:
+            parsed = json.loads(content)
+        except json.JSONDecodeError:
+            return {}
+        return parsed if isinstance(parsed, dict) else {}
+    return {}
+
+
+def _manager_flow_model(worker: str, cwd: str, calls: list | None = None) -> FunctionModel:
+    async def stream_function(messages, info: AgentInfo):
+        if calls is not None:
+            calls.append(len(messages))
+        returns = _tool_returns(messages)
+        if len(returns) == 0:
+            yield {
+                0: DeltaToolCall(
+                    "delegate_task",
+                    json.dumps({"worker": worker, "task": "say hi", "cwd": cwd}),
+                    tool_call_id="call-delegate",
+                )
+            }
+        elif len(returns) == 1:
+            data = _content_dict(returns[-1].content)
+            if not data.get("ok"):
+                yield "用户拒绝了"
+                return
+            task_id = data["task_id"]
+            yield {
+                0: DeltaToolCall(
+                    "wait_task",
+                    json.dumps({"task_id": task_id, "timeout_seconds": 10}),
+                    tool_call_id="call-wait",
+                )
+            }
+        else:
+            data = _content_dict(returns[-1].content)
+            assert data["ok"] is True
+            yield "任务完成："
+            yield "hello"
+
+    return FunctionModel(stream_function=stream_function)
+
+
+def _text_model(chunks: list[str]) -> FunctionModel:
+    async def stream_function(messages, info: AgentInfo):
+        for chunk in chunks:
+            yield chunk
+
+    return FunctionModel(stream_function=stream_function)
+
+
+def _fake_worker(workdir: Path, marker: Path | None = None) -> WorkerSpec:
+    script = workdir / "worker.py"
+    script.write_text(
+        "import sys\n"
+        "from pathlib import Path\n"
+        "marker = Path(sys.argv[1])\n"
+        "marker.write_text('ran', encoding='utf-8')\n"
+        "print('worker-ok', flush=True)\n",
+        encoding="utf-8",
+    )
+    return WorkerSpec(
+        name="fake",
+        description="fake worker",
+        command=sys.executable,
+        args=(str(script), str(marker or workdir / "ran.marker")),
+    )
+
+
+def test_manager_agent_tool_flow_streams_events_and_confirms(workdir):
+    marker = workdir / "ran.marker"
+    worker = _fake_worker(workdir, marker)
+    manager = WorkerManager([worker], default_timeout_seconds=10)
+    agent = ManagerAgent(_manager_flow_model("fake", str(workdir)), manager)
+    confirm_calls: list[tuple] = []
+
+    async def approve(call_id, tool, description, arguments):
+        confirm_calls.append((call_id, tool, description, arguments))
+        return True
+
+    async def run():
+        return [event async for event in agent.chat("s-1", "帮我完成任务", approve)]
+
+    events = asyncio.run(run())
+    assert marker.exists()
+    assert len(confirm_calls) == 1
+    assert confirm_calls[0][0] == "call-delegate"
+    assert confirm_calls[0][1] == "delegate_task"
+    assert confirm_calls[0][3]["worker"] == "fake"
+
+    tool_calls = [event for event in events if isinstance(event, ToolCall)]
+    assert [(call.name, call.permission.value) for call in tool_calls] == [
+        ("delegate_task", "confirm"),
+        ("wait_task", "safe"),
+    ]
+    assert tool_calls[0].call_id == "call-delegate"
+    results = [event for event in events if isinstance(event, ToolResult)]
+    assert [result.ok for result in results] == [True, True]
+    assert results[1].output["output"].strip() == "worker-ok"
+
+    tokens = "".join(event.text for event in events if isinstance(event, Token))
+    assert tokens == "任务完成：hello"
+    assert events[0].type == "state" and events[0].state.value == "thinking"
+    assert events[-2].type == "state" and events[-2].state.value == "idle"
+    assert events[-1].type == "done"
+    assert all(event.session_id == "s-1" for event in events)
+
+
+def test_manager_agent_denied_confirmation_does_not_spawn_worker(workdir):
+    marker = workdir / "ran.marker"
+    manager = WorkerManager([_fake_worker(workdir, marker)], default_timeout_seconds=10)
+    agent = ManagerAgent(_manager_flow_model("fake", str(workdir)), manager)
+
+    async def deny(call_id, tool, description, arguments):
+        return False
+
+    async def run():
+        events = []
+        async for event in agent.chat("s-1", "帮我完成任务", deny):
+            events.append(event)
+            if isinstance(event, ToolResult) and event.call_id == "call-delegate":
+                break
+        return events
+
+    events = asyncio.run(run())
+    result = next(event for event in events if isinstance(event, ToolResult))
+    assert result.ok is False
+    assert "拒绝" in result.summary
+    assert not marker.exists()
+
+
+def test_manager_agent_without_confirm_channel_refuses_to_spawn(workdir):
+    marker = workdir / "ran.marker"
+    manager = WorkerManager([_fake_worker(workdir, marker)], default_timeout_seconds=10)
+    agent = ManagerAgent(_manager_flow_model("fake", str(workdir)), manager)
+
+    async def run():
+        events = []
+        async for event in agent.chat("s-1", "帮我完成任务", None):
+            events.append(event)
+            if isinstance(event, ToolResult) and event.call_id == "call-delegate":
+                break
+        return events
+
+    events = asyncio.run(run())
+    result = next(event for event in events if isinstance(event, ToolResult))
+    assert result.ok is False
+    assert not marker.exists()
+
+
+def test_manager_agent_streams_plain_text_and_keeps_history(workdir):
+    seen_message_counts: list[int] = []
+
+    async def stream_function(messages, info: AgentInfo):
+        seen_message_counts.append(len(messages))
+        yield "你好，"
+        yield "我是小Q"
+
+    manager = WorkerManager([])
+    agent = ManagerAgent(FunctionModel(stream_function=stream_function), manager)
+
+    async def run_once():
+        return [event async for event in agent.chat("s-1", "hi", None)]
+
+    first = asyncio.run(run_once())
+    second = asyncio.run(run_once())
+    tokens = "".join(event.text for event in first if isinstance(event, Token))
+    assert tokens == "你好，我是小Q"
+    assert seen_message_counts[1] > seen_message_counts[0]
+    assert second[-1].type == "done"
+
+
+def test_factory_selects_agent_by_mode(settings):
+    assert isinstance(create_agent(settings), PlaceholderAgent)
+
+    manager_settings = Settings(
+        _env_file=None,
+        agent_mode="manager",
+        ai_api_key="sk-test",
+        data_dir=settings.data_dir,
+    )
+    assert isinstance(create_agent(manager_settings), ManagerAgent)
+
+    with pytest.raises(ValueError):
+        create_agent(
+            Settings(
+                _env_file=None,
+                agent_mode="manager",
+                ai_api_key="your-api-key",
+                data_dir=settings.data_dir,
+            )
+        )
+
+
+def test_manager_agent_list_workers_and_error_tool_results(workdir):
+    async def stream_function(messages, info: AgentInfo):
+        returns = _tool_returns(messages)
+        if len(returns) == 0:
+            yield {0: DeltaToolCall("list_workers", "{}", tool_call_id="call-list")}
+        elif len(returns) == 1:
+            content = returns[-1].content
+            if isinstance(content, str):
+                content = json.loads(content)
+            assert [item["name"] for item in content] == ["fake"]
+            yield {
+                0: DeltaToolCall(
+                    "task_status", json.dumps({"task_id": "t-missing"}), tool_call_id="call-status"
+                )
+            }
+        else:
+            yield "已完成查询"
+
+    manager = WorkerManager([_fake_worker(workdir)])
+    agent = ManagerAgent(FunctionModel(stream_function=stream_function), manager)
+
+    async def run():
+        return [event async for event in agent.chat("s-1", "看看有哪些 worker", None)]
+
+    events = asyncio.run(run())
+    calls = [event for event in events if isinstance(event, ToolCall)]
+    assert [(call.name, call.permission.value) for call in calls] == [
+        ("list_workers", "safe"),
+        ("task_status", "safe"),
+    ]
+    results = [event for event in events if isinstance(event, ToolResult)]
+    assert results[0].ok is True
+    assert results[1].ok is False
+    assert "t-missing" in results[1].summary
+
+
+def test_ws_manager_cancel_while_waiting_confirmation(workdir, settings):
+    marker = workdir / "ran.marker"
+    manager = WorkerManager([_fake_worker(workdir, marker)], default_timeout_seconds=10)
+    agent = ManagerAgent(_manager_flow_model("fake", str(workdir)), manager)
+    client = TestClient(create_app(settings, agent=agent))
+
+    with client.websocket_connect(f"/ws?token={settings.token}") as websocket:
+        websocket.receive_json()
+        websocket.send_json({"type": "chat", "session_id": "s-1", "text": "帮我完成任务"})
+        while True:
+            event = websocket.receive_json()
+            if event["type"] == "confirm_request":
+                break
+        websocket.send_json({"type": "cancel", "session_id": "s-1"})
+        while True:
+            event = websocket.receive_json()
+            if event["type"] == "error":
+                break
+        assert event["code"] == "cancelled"
+        websocket.send_json({"type": "ping"})
+        assert websocket.receive_json() == {"type": "pong"}
+    assert not marker.exists()
+
+
+def test_ws_manager_agent_end_to_end_confirmation(workdir, settings):
+    worker = _fake_worker(workdir)
+    manager = WorkerManager([worker], default_timeout_seconds=10)
+    agent = ManagerAgent(_manager_flow_model("fake", str(workdir)), manager)
+    client = TestClient(create_app(settings, agent=agent))
+
+    with client.websocket_connect(f"/ws?token={settings.token}") as websocket:
+        websocket.receive_json()
+        websocket.send_json({"type": "chat", "session_id": "s-1", "text": "帮我完成任务"})
+        events = []
+        while True:
+            event = websocket.receive_json()
+            events.append(event)
+            if event["type"] == "confirm_request":
+                assert event["session_id"] == "s-1"
+                assert event["call_id"] == "call-delegate"
+                assert event["tool"] == "delegate_task"
+                websocket.send_json(
+                    {
+                        "type": "confirm_response",
+                        "session_id": "s-1",
+                        "call_id": "call-delegate",
+                        "approved": True,
+                    }
+                )
+            if event["type"] == "done":
+                break
+
+    types = [event["type"] for event in events]
+    assert types[0] == "state"
+    assert "tool_call" in types and "confirm_request" in types and "tool_result" in types
+    delegate_index = next(
+        index
+        for index, event in enumerate(events)
+        if event["type"] == "tool_call" and event["name"] == "delegate_task"
+    )
+    confirm_index = types.index("confirm_request")
+    assert delegate_index < confirm_index
+    assert events[delegate_index]["permission"] == "confirm"
+    assert (
+        "".join(event["text"] for event in events if event["type"] == "token") == "任务完成：hello"
+    )
+    assert types[-2:] == ["state", "done"]
