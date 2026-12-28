@@ -21,6 +21,7 @@ from pydantic_ai import (
 )
 
 from littleq.agent.service import ConfirmFn
+from littleq.prompts import build_manager_instructions
 from littleq.protocol import (
     AgentState,
     Done,
@@ -35,22 +36,6 @@ from littleq.protocol import (
 from littleq.workers.manager import WorkerManager
 
 logger = logging.getLogger(__name__)
-
-MANAGER_INSTRUCTIONS = (
-    "你是小Q（LittleQ），运行在用户电脑上的个人 AI Agent，你的角色是 Manager（管理者），"
-    "不是亲自做复杂任务的执行者。\n\n"
-    "你的工作方式：\n"
-    "1. 理解用户需求；如果不确定要操作哪个目录或目标，先向用户确认。\n"
-    "2. 通过工具把具体任务派发给本机 CLI Agent Worker 在独立子进程中完成。"
-    "Worker 看不到你和用户的对话，所以 task 必须自包含：写明目标、工作目录、约束、"
-    "验收标准以及需要返回的结果。\n"
-    "3. 常用流程：list_workers 查看可用 Worker → delegate_task 派发"
-    "（系统会自动请求用户确认）→ wait_task 等待结果（仍在运行时可再次调用，"
-    "或 task_status 查询）→ 用中文简洁汇报真实结果。\n"
-    "4. 用户拒绝确认时，尊重用户决定，不要绕开确认重复尝试，向用户说明任务未执行。\n"
-    "5. 任务失败或超时时，向用户如实说明错误与已得到的输出；必要时提出下一步建议。\n"
-    "6. 不要编造任务结果或假装执行过操作；回复必须基于工具返回的真实内容。"
-)
 
 TOOL_PERMISSIONS: dict[str, Permission] = {
     "list_workers": Permission.SAFE,
@@ -117,7 +102,7 @@ def _build_agent(model: Any) -> Agent:
     agent: Agent = Agent(
         model,
         deps_type=ManagerDeps,
-        instructions=MANAGER_INSTRUCTIONS,
+        instructions=build_manager_instructions(),
         name="littleq_manager",
     )
 

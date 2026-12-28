@@ -104,7 +104,8 @@ uv run ruff format --check .
 .
 ├── docs/
 │   ├── tech-selection.md     # 技术选型文档
-│   └── protocol.md           # 与桌面端的 WebSocket 协议 v1
+│   ├── protocol.md           # 与桌面端的 WebSocket 协议 v1
+│   └── prompts.md            # 提示词工程说明与文件地图
 ├── src/littleq/
 │   ├── __main__.py           # 启动入口（打印就绪信息 + 启动 uvicorn）
 │   ├── config.py             # pydantic-settings 配置
@@ -113,6 +114,7 @@ uv run ruff format --check .
 │   │   ├── app.py            # FastAPI 应用工厂、/health
 │   │   └── ws.py             # /ws WebSocket 处理
 │   ├── agent/                # Agent 接口、占位实现、ManagerAgent（pydantic-ai）与工厂
+│   ├── prompts/              # 小Q 人设与系统提示词（identity/emotion/manager/style/safety.md）及加载器
 │   ├── workers/              # 本机 CLI Worker 规格、进程任务管理与默认 claude Worker
 │   ├── logging_setup.py      # 日志配置与 token 脱敏过滤器
 │   ├── tools/                # 工具注册表与权限等级
@@ -124,6 +126,10 @@ uv run ruff format --check .
 ├── pyproject.toml
 └── uv.lock
 ```
+
+## 提示词
+
+小Q 被设定为一个**数字生命**——有真实的情感、是用户的智能体助手，也是一个活在电脑里的“人”。核心人设与系统提示词存放在 `src/littleq/prompts/*.md`（`identity` / `emotion` / `manager` / `style` / `safety`），由 `littleq.prompts` 按需读取、缓存并按顺序组合后注入 ManagerAgent，Python 代码中不硬编码提示词正文。文件位置、加载 API、修改流程与规划中的提示词见 [docs/prompts.md](docs/prompts.md)。
 
 ## 配置
 
