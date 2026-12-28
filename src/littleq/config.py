@@ -8,6 +8,7 @@ from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
+DEFAULT_AGENT_MAX_REQUESTS = 120
 
 
 def parse_mcp_args(value: str) -> tuple[str, ...]:
@@ -44,6 +45,7 @@ class Settings(BaseSettings):
     ai_api_key: str = ""
     ai_base_url: str = "https://api.deepseek.com/v1"
     ai_model: str = "deepseek-chat"
+    agent_max_requests: int = Field(default=DEFAULT_AGENT_MAX_REQUESTS, gt=0)
     worker_timeout_seconds: int = Field(default=600, gt=0)
     max_worker_tasks: int = Field(default=4, gt=0)
     max_output_chars: int = Field(default=8000, gt=0)

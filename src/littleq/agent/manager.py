@@ -18,10 +18,14 @@ from pydantic_ai import (
     RunContext,
     TextPart,
     TextPartDelta,
+    UsageLimitExceeded,
+    UsageLimits,
+    capture_run_messages,
 )
 
 from littleq.agent.service import ConfirmFn
 from littleq.agent.team import AgentTeam, SafetyDecision, build_safety_prompt
+from littleq.config import DEFAULT_AGENT_MAX_REQUESTS
 from littleq.emotion.state import EmotionState
 from littleq.prompts import build_manager_instructions
 from littleq.protocol import (
@@ -53,6 +57,16 @@ TOOL_PERMISSIONS: dict[str, Permission] = {
     "delegate_developer": Permission.SAFE,
 }
 
+ERROR_USAGE_LIMIT_EXCEEDED = "usage_limit_exceeded"
+
+
+def _usage_limit_message(limit: int | None) -> str:
+    limit_text = str(limit) if limit is not None else "未知"
+    return (
+        f"已达到本轮模型请求上限（{limit_text} 次），任务已暂停并保留当前进度。"
+        "请回复“继续”接着做，或调大 LITTLEQ_AGENT_MAX_REQUESTS 并重启服务后重试。"
+    )
+
 
 @dataclass
 class ManagerDeps:
@@ -64,6 +78,11 @@ class ManagerDeps:
     emit: Callable[[ServerEvent], Awaitable[None]] | None = None
     wait_tool_call_sent: Callable[[str], Awaitable[None]] | None = None
     max_output_chars: int = 8000
+
+
+def _ctx_request_limit(ctx: RunContext[ManagerDeps]) -> int | None:
+    limits = ctx.usage_limits
+    return limits.request_limit if limits is not None else None
 
 
 def _parse_arguments(part: Any) -> dict[str, Any]:
@@ -117,14 +136,19 @@ async def _review_safety(
     description: str,
     arguments: dict[str, Any],
     *,
-    usage: Any = None,
+    usage: Any,
+    usage_limits: Any,
 ) -> SafetyDecision:
     prompt = build_safety_prompt(action, description, arguments)
     try:
-        if usage is None:
-            result = await team.safety.run(prompt)
-        else:
-            result = await team.safety.run(prompt, usage=usage)
+        result = await team.safety.run(prompt, usage=usage, usage_limits=usage_limits)
+    except UsageLimitExceeded:
+        logger.warning("safety agent reached request limit action=%s", action)
+        return SafetyDecision(
+            allowed=False,
+            risk="high",
+            reason="安全审查不可用：已达到本轮模型请求上限",
+        )
     except Exception as exc:
         logger.exception("safety agent failed action=%s", action)
         return SafetyDecision(
@@ -159,8 +183,8 @@ class _EventChannel:
     def finish(self) -> None:
         self._queue.put_nowait(("done", None, None))
 
-    def fail(self, exc: BaseException) -> None:
-        self._queue.put_nowait(("error", exc, None))
+    def fail(self, code: str, message: str) -> None:
+        self._queue.put_nowait(("error", (code, message), None))
 
     async def get(self) -> tuple[str, Any, asyncio.Event | None]:
         return await self._queue.get()
@@ -219,6 +243,7 @@ def _build_agent(model: Any) -> Agent:
                 description,
                 arguments,
                 usage=ctx.usage,
+                usage_limits=ctx.usage_limits,
             )
             if not decision.allowed:
                 return {
@@ -309,7 +334,10 @@ def _build_agent(model: Any) -> Agent:
         state = ctx.deps.emotion
         prompt = f"用户消息：{user_text}\n小Q 当前情绪状态：{state.describe()}"
         try:
-            result = await team.emotion.run(prompt, usage=ctx.usage)
+            result = await team.emotion.run(prompt, usage=ctx.usage, usage_limits=ctx.usage_limits)
+        except UsageLimitExceeded:
+            message = _usage_limit_message(_ctx_request_limit(ctx))
+            return {"ok": False, "error": "usage_limit_exceeded", "summary": message}
         except Exception as exc:
             logger.exception("emotion agent failed session_id=%s", ctx.deps.session_id)
             return {"ok": False, "error": str(exc), "summary": f"情感分析失败：{exc}"}
@@ -350,7 +378,14 @@ def _build_agent(model: Any) -> Agent:
                 "summary": "身份认知 Agent 未启用",
             }
         try:
-            result = await team.identity.run(f"当前情境：{situation}", usage=ctx.usage)
+            result = await team.identity.run(
+                f"当前情境：{situation}",
+                usage=ctx.usage,
+                usage_limits=ctx.usage_limits,
+            )
+        except UsageLimitExceeded:
+            message = _usage_limit_message(_ctx_request_limit(ctx))
+            return {"ok": False, "error": "usage_limit_exceeded", "summary": message}
         except Exception as exc:
             logger.exception("identity agent failed session_id=%s", ctx.deps.session_id)
             return {"ok": False, "error": str(exc), "summary": f"身份咨询失败：{exc}"}
@@ -377,7 +412,14 @@ def _build_agent(model: Any) -> Agent:
                 "error": "safety agent unavailable",
                 "summary": "安全审查 Agent 未启用",
             }
-        decision = await _review_safety(team, action, details, {}, usage=ctx.usage)
+        decision = await _review_safety(
+            team,
+            action,
+            details,
+            {},
+            usage=ctx.usage,
+            usage_limits=ctx.usage_limits,
+        )
         verdict = "允许" if decision.allowed else "拒绝"
         conditions = f"；条件：{'；'.join(decision.conditions)}" if decision.conditions else ""
         return {
@@ -403,7 +445,10 @@ def _build_agent(model: Any) -> Agent:
         if context.strip():
             prompt += f"\n补充背景：{context}"
         try:
-            result = await team.plan.run(prompt, usage=ctx.usage)
+            result = await team.plan.run(prompt, usage=ctx.usage, usage_limits=ctx.usage_limits)
+        except UsageLimitExceeded:
+            message = _usage_limit_message(_ctx_request_limit(ctx))
+            return {"ok": False, "error": "usage_limit_exceeded", "summary": message}
         except Exception as exc:
             logger.exception("plan agent failed session_id=%s", ctx.deps.session_id)
             return {"ok": False, "error": str(exc), "summary": f"任务规划失败：{exc}"}
@@ -443,7 +488,14 @@ def _build_agent(model: Any) -> Agent:
         async def review(
             action: str, description: str, arguments: dict[str, Any]
         ) -> SafetyDecision:
-            return await _review_safety(team, action, description, arguments, usage=ctx.usage)
+            return await _review_safety(
+                team,
+                action,
+                description,
+                arguments,
+                usage=ctx.usage,
+                usage_limits=ctx.usage_limits,
+            )
 
         if ctx.deps.wait_tool_call_sent is not None:
             await ctx.deps.wait_tool_call_sent(ctx.tool_call_id)
@@ -457,7 +509,15 @@ def _build_agent(model: Any) -> Agent:
             max_output_chars=ctx.deps.max_output_chars,
         )
         try:
-            result = await team.developer.run(task_text, deps=developer_deps, usage=ctx.usage)
+            result = await team.developer.run(
+                task_text,
+                deps=developer_deps,
+                usage=ctx.usage,
+                usage_limits=ctx.usage_limits,
+            )
+        except UsageLimitExceeded:
+            message = _usage_limit_message(_ctx_request_limit(ctx))
+            return {"ok": False, "error": "usage_limit_exceeded", "summary": message}
         except Exception as exc:
             logger.exception("developer agent failed session_id=%s", ctx.deps.session_id)
             return {"ok": False, "error": str(exc), "summary": f"Developer Agent 执行失败：{exc}"}
@@ -488,11 +548,15 @@ class ManagerAgent:
         *,
         team: AgentTeam | None = None,
         max_output_chars: int = 8000,
+        max_requests: int = DEFAULT_AGENT_MAX_REQUESTS,
     ) -> None:
+        if max_requests <= 0:
+            raise ValueError("max_requests must be > 0")
         self._agent = _build_agent(model)
         self._worker_manager = worker_manager
         self._team = team
         self._max_output_chars = max_output_chars
+        self._max_requests = max_requests
         self._history: dict[str, list[ModelMessage]] = {}
         self._emotions: dict[str, EmotionState] = {}
         self._locks: dict[str, asyncio.Lock] = {}
@@ -543,74 +607,89 @@ class ManagerAgent:
 
             async def produce() -> None:
                 nonlocal emitted_text
+                captured: list[ModelMessage] = []
                 try:
-                    async with self._agent.run_stream_events(
-                        text,
-                        deps=deps,
-                        message_history=self._history.get(session_id),
-                    ) as events:
-                        async for event in events:
-                            if isinstance(event, PartStartEvent) and isinstance(
-                                event.part, TextPart
-                            ):
-                                if event.part.content:
-                                    emitted_text = True
-                                    await channel.emit(
-                                        Token(session_id=session_id, text=event.part.content)
-                                    )
-                            elif isinstance(event, PartDeltaEvent) and isinstance(
-                                event.delta, TextPartDelta
-                            ):
-                                if event.delta.content_delta:
-                                    emitted_text = True
-                                    await channel.emit(
-                                        Token(
-                                            session_id=session_id,
-                                            text=event.delta.content_delta,
-                                        )
-                                    )
-                            elif isinstance(event, FunctionToolCallEvent):
-                                part = event.part
-                                await channel.emit(
-                                    ToolCall(
-                                        session_id=session_id,
-                                        call_id=part.tool_call_id,
-                                        name=part.tool_name,
-                                        arguments=_parse_arguments(part),
-                                        permission=TOOL_PERMISSIONS.get(
-                                            part.tool_name, Permission.DANGEROUS
-                                        ),
-                                    )
-                                )
-                            elif isinstance(event, FunctionToolResultEvent):
-                                outcome = getattr(event.part, "outcome", "success")
-                                ok, summary, output = _summarize_tool_result(
-                                    event.part.content, outcome
-                                )
-                                await channel.emit(
-                                    ToolResult(
-                                        session_id=session_id,
-                                        call_id=event.tool_call_id,
-                                        ok=ok,
-                                        summary=summary,
-                                        output=output,
-                                    )
-                                )
-                            elif isinstance(event, AgentRunResultEvent):
-                                self._history[session_id] = list(event.result.all_messages())
-                                if not emitted_text:
-                                    output_text = str(event.result.output)
-                                    if output_text:
+                    with capture_run_messages() as captured:
+                        async with self._agent.run_stream_events(
+                            text,
+                            deps=deps,
+                            message_history=self._history.get(session_id),
+                            usage_limits=UsageLimits(request_limit=self._max_requests),
+                        ) as events:
+                            async for event in events:
+                                if isinstance(event, PartStartEvent) and isinstance(
+                                    event.part, TextPart
+                                ):
+                                    if event.part.content:
                                         emitted_text = True
                                         await channel.emit(
-                                            Token(session_id=session_id, text=output_text)
+                                            Token(session_id=session_id, text=event.part.content)
                                         )
+                                elif isinstance(event, PartDeltaEvent) and isinstance(
+                                    event.delta, TextPartDelta
+                                ):
+                                    if event.delta.content_delta:
+                                        emitted_text = True
+                                        await channel.emit(
+                                            Token(
+                                                session_id=session_id,
+                                                text=event.delta.content_delta,
+                                            )
+                                        )
+                                elif isinstance(event, FunctionToolCallEvent):
+                                    part = event.part
+                                    await channel.emit(
+                                        ToolCall(
+                                            session_id=session_id,
+                                            call_id=part.tool_call_id,
+                                            name=part.tool_name,
+                                            arguments=_parse_arguments(part),
+                                            permission=TOOL_PERMISSIONS.get(
+                                                part.tool_name, Permission.DANGEROUS
+                                            ),
+                                        )
+                                    )
+                                elif isinstance(event, FunctionToolResultEvent):
+                                    outcome = getattr(event.part, "outcome", "success")
+                                    ok, summary, output = _summarize_tool_result(
+                                        event.part.content, outcome
+                                    )
+                                    await channel.emit(
+                                        ToolResult(
+                                            session_id=session_id,
+                                            call_id=event.tool_call_id,
+                                            ok=ok,
+                                            summary=summary,
+                                            output=output,
+                                        )
+                                    )
+                                elif isinstance(event, AgentRunResultEvent):
+                                    self._history[session_id] = list(event.result.all_messages())
+                                    if not emitted_text:
+                                        output_text = str(event.result.output)
+                                        if output_text:
+                                            emitted_text = True
+                                            await channel.emit(
+                                                Token(session_id=session_id, text=output_text)
+                                            )
                     channel.finish()
                 except asyncio.CancelledError:
                     raise
+                except UsageLimitExceeded:
+                    if captured:
+                        self._history[session_id] = list(captured)
+                    logger.warning(
+                        "manager agent reached request limit session_id=%s limit=%s",
+                        session_id,
+                        self._max_requests,
+                    )
+                    channel.fail(
+                        ERROR_USAGE_LIMIT_EXCEEDED,
+                        _usage_limit_message(self._max_requests),
+                    )
                 except Exception as exc:
                     logger.exception("manager agent failed session_id=%s", session_id)
-                    channel.fail(exc)
+                    channel.fail("internal_error", str(exc))
 
             producer = asyncio.create_task(produce())
             completed = False
@@ -622,11 +701,12 @@ class ManagerAgent:
                         break
                     if kind == "error":
                         failed = True
+                        code, message = payload
                         yield State(session_id=session_id, state=AgentState.IDLE)
                         yield Error(
                             session_id=session_id,
-                            code="internal_error",
-                            message=str(payload),
+                            code=code,
+                            message=message,
                         )
                         break
                     yield payload
