@@ -32,6 +32,7 @@ src/littleq/
 ├── server/             # FastAPI 应用与 WebSocket 连接处理
 ├── agent/              # AgentService、PlaceholderAgent、ManagerAgent（pydantic-ai）、工厂
 ├── prompts/            # 系统提示词 .md（identity/emotion/manager/style/safety）与加载器（PromptName/load_prompt）
+├── web/                # 轻量网页端（原生 HTML/CSS/JS，由 FastAPI 挂载在 /ui）
 ├── workers/            # 本机 CLI Worker：WorkerSpec、claude 规格、WorkerManager 子进程任务管理
 ├── logging_setup.py    # 日志配置与 token 脱敏过滤器
 ├── tools/              # 工具注册表与权限等级
