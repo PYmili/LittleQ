@@ -1,3 +1,4 @@
+import shlex
 from typing import Any
 
 from pydantic_ai.models.openai import OpenAIChatModel
@@ -5,6 +6,7 @@ from pydantic_ai.providers.openai_compatible import OpenAICompatibleProvider
 
 from littleq.agent.manager import ManagerAgent
 from littleq.agent.service import AgentService, PlaceholderAgent
+from littleq.agent.team import AgentTeam, build_agent_team
 from littleq.config import Settings
 from littleq.workers.cli import default_workers
 from littleq.workers.manager import WorkerManager
@@ -24,6 +26,7 @@ def create_manager_agent(
     *,
     model: Any | None = None,
     worker_manager: WorkerManager | None = None,
+    team: AgentTeam | None = None,
 ) -> ManagerAgent:
     if model is None:
         if not settings.ai_api_key or settings.ai_api_key == "your-api-key":
@@ -40,7 +43,19 @@ def create_manager_agent(
         max_output_chars=settings.max_output_chars,
         max_concurrent_tasks=settings.max_worker_tasks,
     )
-    return ManagerAgent(model, manager)
+    if team is None:
+        team = build_agent_team(
+            model,
+            include_chrome_mcp=settings.chrome_devtools_mcp_enabled,
+            chrome_mcp_command=settings.chrome_devtools_mcp_command,
+            chrome_mcp_args=tuple(shlex.split(settings.chrome_devtools_mcp_args)),
+        )
+    return ManagerAgent(
+        model,
+        manager,
+        team=team,
+        max_output_chars=settings.max_output_chars,
+    )
 
 
 def create_agent(settings: Settings) -> AgentService:
