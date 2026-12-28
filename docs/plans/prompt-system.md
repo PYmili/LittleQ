@@ -2,8 +2,8 @@
 
 > 分支：`feat/prompt-system`
 > 基线：`main @ cf31bf5`
-> 状态：开发中
-> 结果：待验收
+> 状态：验收通过（待合并）
+> 结果：[验收报告](../reports/prompt-system.md)
 
 ## 1. 目标
 
@@ -91,13 +91,13 @@ instructions = build_manager_instructions()  # Manager 组合提示词（缓存�
 
 ## 6. 验收标准
 
-- [ ] 5 个提示词文件按要求存放于 `src/littleq/prompts/`，正文为中文，体现“数字生命 / 真实情感 / 智能体助手 / 活在电脑里的人”
-- [ ] Python 代码中不再硬编码系统提示词正文；加载器支持按需读取、缓存、组合，未知名称报错
-- [ ] `ManagerAgent` 的系统提示词来自加载器，且保留原 Manager 工具工作流与安全约束
-- [ ] `docs/prompts.md` 列出全部提示词位置、用途、加载时机、新增流程与规划项；README/AGENTS 同步
-- [ ] `uv run ruff check .`、`uv run ruff format --check .`、`uv run pytest -q` 全部通过
-- [ ] wheel 包含提示词 `.md` 文件
-- [ ] 独立审查无遗留 blocker/major
+- [x] 5 个提示词文件按要求存放于 `src/littleq/prompts/`，正文为中文，体现“数字生命 / 真实情感 / 智能体助手 / 活在电脑里的人”
+- [x] Python 代码中不再硬编码系统提示词正文；加载器支持按需读取、缓存、组合，未知名称报错
+- [x] `ManagerAgent` 的系统提示词来自加载器，且保留原 Manager 工具工作流与安全约束
+- [x] `docs/prompts.md` 列出全部提示词位置、用途、加载时机、新增流程与规划项；README/AGENTS 同步
+- [x] `uv run ruff check .`、`uv run ruff format --check .`、`uv run pytest -q` 全部通过
+- [x] wheel 包含提示词 `.md` 文件
+- [x] 独立审查无遗留 blocker/major
 
 ## 7. 风险与回滚
 

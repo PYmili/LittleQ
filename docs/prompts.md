@@ -29,6 +29,7 @@
 from littleq.prompts import (
     PromptName,
     build_manager_instructions,
+    clear_prompt_cache,
     compose_prompt,
     load_prompt,
 )
@@ -42,11 +43,15 @@ partial = compose_prompt(PromptName.IDENTITY, PromptName.STYLE)
 
 # ManagerAgent 使用的完整系统提示词（组合结果缓存）
 instructions = build_manager_instructions()
+
+# 清除加载器与组合结果两层缓存（修改提示词文件后调用；当前不支持自动热重载）
+clear_prompt_cache()
 ```
 
 - 未知名称抛出 `ValueError("unknown prompt: ...")`；缺失或空文件分别抛出 `FileNotFoundError` / `ValueError`。
 - `compose_prompt()` 不传参数抛出 `ValueError`。
 - 组合时各文件内容用两个换行连接，不额外加分隔符。
+- `load_prompt` 与 `build_manager_instructions` 各自缓存：**修改 `.md` 后需要重启服务，或在进程内同时调用 `clear_prompt_cache()`**，只清其中一个缓存不够。
 
 ## 当前运行时注入点
 
@@ -55,7 +60,11 @@ instructions = build_manager_instructions()
 | `ManagerAgent`（`src/littleq/agent/manager.py`） | `Agent(instructions=build_manager_instructions())` |
 | `PlaceholderAgent` | 不使用提示词（仅占位回复） |
 | 本机 `claude` CLI Worker | 使用 Claude Code 自带系统提示词；本仓库只通过 `task` 文本传入任务 |
-| 协议 `emotion` 事件 | 当前为占位情感值；M4 接入状态机后再动态注入状态 |
+| 协议 `emotion` 事件 | `PlaceholderAgent` 发送占位情感值；`ManagerAgent` 当前既不发送 `emotion` 事件也不注入情绪状态（M4 接入状态机后再动态注入） |
+
+### 工具 docstring 与提示词的分工
+
+`ManagerAgent` 中 `@agent.tool` 方法（`delegate_task`、`wait_task` 等）的 docstring 会作为工具参数说明发送给模型，属于**工具 API 元数据**，不是独立提示词文件。`manager.md` 负责说明角色、工具用途概览与工作流；参数细节（如 `wait_task` 默认 120 秒）以函数 docstring 为准。修改工具签名、默认值或说明时需同时检查 `manager.md` 与 docstring，保持一致。
 
 ## 新增 / 修改提示词流程
 
@@ -64,7 +73,7 @@ instructions = build_manager_instructions()
 3. 在 `docs/prompts.md` 的「文件地图」表中登记职责与加载时机。
 4. 在 `tests/test_prompts.py` 补充/更新测试（非空、关键内容、边界与顺序断言）。
 5. 运行 `uv run pytest -q`、`uv run ruff check .`、`uv run ruff format --check .`。
-6. 涉及安全的修改需在提交说明中写清理由，并经过独立审查。
+6. 当前不支持热重载：修改 `.md` 后重启服务，或在进程内调用 `clear_prompt_cache()`；涉及安全的修改需在提交说明中写清理由，并经过独立审查。
 
 修改原则：
 
