@@ -827,10 +827,6 @@
         confirmText: cancelled ? "本轮已取消，未确认" : "本轮出错，未确认",
       });
     } else {
-      if (els.confirmDialog.open || confirmQueue.length > 0) {
-        closeConfirmForTermination("本轮已结束，未确认");
-      }
-      finalizePendingActivities("本轮已结束，未完成");
       if (!busy) els.chatLog.setAttribute("aria-live", "polite");
     }
   }

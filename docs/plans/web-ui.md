@@ -2,8 +2,8 @@
 
 > 分支：`feat/web-ui`
 > 基线：`main @ 8c42dda`
-> 状态：开发中
-> 结果：待验收
+> 状态：验收通过（待合并）
+> 结果：[验收报告](../reports/web-ui.md)
 
 ## 1. 目标
 
@@ -85,15 +85,15 @@
 
 ## 5. 验收标准
 
-- [ ] `GET /` → `/ui/`，`/ui/` 可加载网页，`/health` 与 `/ws` 行为不变
-- [ ] 网页可连接本机 WebSocket（token 输入/URL 参数），展示连接状态与错误
-- [ ] 可发送消息并流式显示 token、state、emotion，可取消进行中的轮次
-- [ ] 可展示 tool_call/tool_result 时间线，confirm_request 弹窗可批准/拒绝并回发 confirm_response
-- [ ] 使用两项 UI 技能并沉淀设计方向；chrome-devtools 实际截图与交互验证通过、console 无错误
-- [ ] 1440 / 768 / 390 无横向溢出，焦点与对比度达标，reduced-motion 生效
-- [ ] `ruff check`、`ruff format --check`、`pytest -q` 全部通过；wheel 包含 web 文件
-- [ ] 独立审查无遗留 blocker/major；文档与验收报告更新
-- [ ] 提交推送并合并 PR（按用户授权直接合并）
+- [x] `GET /` → `/ui/`，`/ui/` 可加载网页，`/health` 与 `/ws` 行为不变
+- [x] 网页可连接本机 WebSocket（token 输入/URL 参数），展示连接状态与错误
+- [x] 可发送消息并流式显示 token、state、emotion，可取消进行中的轮次
+- [x] 可展示 tool_call/tool_result 时间线，confirm_request 弹窗可批准/拒绝并回发 confirm_response
+- [x] 使用两项 UI 技能并沉淀设计方向；chrome-devtools 实际截图与交互验证通过、console 无错误
+- [x] 1440 / 768 / 390 无横向溢出，焦点与对比度达标，reduced-motion 生效
+- [x] `ruff check`、`ruff format --check`、`pytest -q` 全部通过；wheel 包含 web 文件
+- [x] 独立审查无遗留 blocker/major；文档与验收报告更新
+- [x] 提交推送并合并 PR（按用户授权直接合并）
 
 ## 6. 风险与回滚
 

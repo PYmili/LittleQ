@@ -353,7 +353,7 @@ textarea:focus-visible {
   height: var(--control-height);
   flex: none;
   padding: 0;
-  border: 1px solid #3a3a41;
+  border: 1px solid var(--control);
   border-radius: var(--radius-field);
   background: var(--inset);
   color: var(--muted);
@@ -468,7 +468,7 @@ input[type="text"] {
   width: 100%;
   min-height: var(--control-height);
   padding: 0 12px;
-  border: 1px solid #3a3a41;
+  border: 1px solid var(--control);
   border-radius: var(--radius-field);
   background: var(--inset);
   color: var(--text);
@@ -872,7 +872,7 @@ textarea::placeholder {
   min-height: 44px;
   max-height: 140px;
   padding: 10px 12px;
-  border: 1px solid #3a3a41;
+  border: 1px solid var(--control);
   border-radius: var(--radius-field);
   background: var(--inset);
   color: var(--text);
