@@ -333,12 +333,22 @@
       agent.pending.size > 0 ? "working" : agent.lastResult || "idle";
     const info = AGENT_STATUS[status] || AGENT_STATUS.idle;
     if (refs.status === status) return;
+    const previousStatus = refs.status;
     refs.status = status;
     refs.root.dataset.status = status;
     refs.textEl.textContent = info.label;
     replaceIcon(refs.iconSlot, info.icon);
-    if (els.agentLive && status !== "idle") {
-      els.agentLive.textContent = `${AGENT_ROLES[id].tag} ${info.label}`;
+    if (
+      els.agentLive &&
+      (status !== "idle" || (previousStatus && previousStatus !== "idle"))
+    ) {
+      const message =
+        status === "idle"
+          ? "Agent 团队已空闲"
+          : `${AGENT_ROLES[id].tag} ${info.label}`;
+      if (els.agentLive.textContent !== message) {
+        els.agentLive.textContent = message;
+      }
     }
   }
 
@@ -1342,7 +1352,6 @@
 
     const rawTool = typeof msg.tool === "string" ? msg.tool.trim() : "";
     const tool = rawTool || "未知工具";
-    const toolAgentId = agentForTool(tool);
     const description =
       typeof msg.description === "string" && msg.description
         ? msg.description
@@ -1357,6 +1366,9 @@
     };
 
     const entry = ensureActivityEntry(callId, turn);
+    const toolAgentId = rawTool
+      ? agentForTool(rawTool)
+      : entry.agentId || agentForTool(tool);
     if (!entry.hasCallInfo) {
       entry.nameEl.textContent = tool;
       entry.argsEl.hidden = false;

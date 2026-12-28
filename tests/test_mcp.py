@@ -266,6 +266,9 @@ class _FakeMCPInner:
             raise RuntimeError("list tools failed")
         return {"snapshot": object()} if self.count > 0 else {}
 
+    async def get_instructions(self, ctx: Any) -> str:
+        return "mcp instructions" if self.count > 0 else ""
+
     async def call_tool(self, name: str, args: dict[str, Any], ctx: Any, tool: Any) -> Any:
         return "ok"
 
@@ -282,10 +285,12 @@ def test_should_reference_count_concurrent_entries_in_resilient_mcp():
         assert inner.count == 1
         assert wrapper.unavailable is False
         assert len(await wrapper.get_tools(None)) == 1
+        assert await wrapper.get_instructions(None) == "mcp instructions"
         await wrapper.__aexit__()
         assert inner.count == 0
         assert inner.exits == 2
         assert await wrapper.get_tools(None) == {}
+        assert await wrapper.get_instructions(None) is None
 
     asyncio.run(run())
 

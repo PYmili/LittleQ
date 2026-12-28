@@ -159,6 +159,15 @@ class ResilientMCPToolset(AbstractToolset[Any]):
             logger.warning("chrome-devtools MCP 获取工具失败，浏览器工具已降级：%s", exc)
             return {}
 
+    async def get_instructions(self, ctx: RunContext[Any]) -> Any:
+        if self._unavailable or self._entries <= 0:
+            return None
+        try:
+            return await self._inner.get_instructions(ctx)
+        except Exception:
+            logger.warning("chrome-devtools MCP 获取 instructions 失败", exc_info=True)
+            return None
+
     async def call_tool(
         self,
         name: str,
