@@ -7,10 +7,17 @@ from littleq.config import Settings
 
 
 def test_settings_defaults(monkeypatch):
-    monkeypatch.delenv("LITTLEQ_AUTH_TOKEN", raising=False)
-    monkeypatch.delenv("LITTLEQ_DATA_DIR", raising=False)
-    monkeypatch.delenv("LITTLEQ_HOST", raising=False)
-    monkeypatch.delenv("LITTLEQ_PORT", raising=False)
+    for name in (
+        "LITTLEQ_AUTH_TOKEN",
+        "LITTLEQ_DATA_DIR",
+        "LITTLEQ_HOST",
+        "LITTLEQ_PORT",
+        "LITTLEQ_AI_API_KEY",
+        "LITTLEQ_AI_BASE_URL",
+        "LITTLEQ_AI_MODEL",
+        "LITTLEQ_LOG_LEVEL",
+    ):
+        monkeypatch.delenv(name, raising=False)
 
     settings = Settings(_env_file=None)
 
@@ -35,6 +42,14 @@ def test_settings_keeps_explicit_token_and_expands_path(monkeypatch):
 
 
 def test_settings_reads_env_prefix(monkeypatch):
+    for name in (
+        "LITTLEQ_AUTH_TOKEN",
+        "LITTLEQ_DATA_DIR",
+        "LITTLEQ_AI_API_KEY",
+        "LITTLEQ_AI_BASE_URL",
+        "LITTLEQ_AI_MODEL",
+    ):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("LITTLEQ_HOST", "127.0.0.1")
     monkeypatch.setenv("LITTLEQ_PORT", "9000")
     monkeypatch.setenv("LITTLEQ_AUTH_TOKEN", "env-token")

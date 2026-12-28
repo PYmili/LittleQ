@@ -57,7 +57,7 @@ ws://127.0.0.1:8765/ws?token=<auth_token>
 | code | 含义 |
 |---|---|
 | `invalid_message` | 非法 JSON、非文本帧、缺少/非法字段 |
-| `unsupported_message` | 未知的客户端消息 `type` |
+| `unsupported_message` | 未知的客户端消息 `type`（含非字符串 `type`） |
 | `internal_error` | Agent 执行异常，本轮终止 |
 | `cancelled` | 本轮被 `cancel` 或同会话新 `chat` 取消，本轮终止 |
 
@@ -79,6 +79,6 @@ state(thinking) → emotion(...) → [tool_call → (confirm_request → confirm
 
 ## 约定
 
-- 服务端关闭了访问日志，避免 query 中的 token 写入日志。
+- 服务端关闭 `uvicorn.access` 访问日志，并通过 `TokenRedactingFilter` 对所有日志中的 token 脱敏（WebSocket 握手行由 `uvicorn.error` 输出，日志中显示为 `token=***`）。
 - 服务端未知 `type`、非法 JSON、二进制帧或字段校验失败时返回 `error`，不关闭连接。
 - 新增事件类型需同步更新本文件、Python `littleq.protocol` 与桌面端仓库的协议类型定义。

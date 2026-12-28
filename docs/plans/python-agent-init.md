@@ -51,7 +51,7 @@
 ### 3.3 连接与并发模型
 
 - 每个 WS 连接维护发送锁、按 `session_id` 的任务表、待确认 `call_id` 的 future 表。
-- 同一会话新 `chat` 先取消旧任务再启动；`cancel` 取消任务并回 `state(idle)` + `done`；断线清理全部任务与 pending。
+- 同一会话同一时刻只处理一轮：新 `chat` 先取消旧轮次（旧轮次以 `state(idle)` + `error(cancelled)` 结束）再启动；`cancel` 对有进行中轮次的会话取消该轮次并回 `state(idle)` + `error(cancelled)`，空闲会话仅回 `state(idle)`；断线清理全部任务与 pending。
 - 非法 JSON / 校验失败 / 未知 `type` 回 `error` 且不断开连接。
 - 占位实现 `PlaceholderAgent` 产生 `state(thinking) → emotion → token* → state(idle) → done`，用于验证链路。
 

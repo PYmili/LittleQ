@@ -46,7 +46,12 @@
   - major 7 缺少并发路径测试与 Agent 注入点 → 修复：`create_app(..., agent=...)`，新增取消、替换、异常、空闲取消测试（24 → 31）
   - minor 8–14 已修复：回环地址校验、协议可选字段/错误码说明、测试隔离 `.env`、`MemoryStore` 返回最近 N 条、AGENTS 命令修正、选型表规划标注与显式 `pydantic` 依赖、本验收报告
   - nit：统一 `dump_server_event` 序列化；`PlaceholderAgent` 复用 `EmotionState`；移除重复 `TEST_TOKEN`；`KNOWN_CLIENT_TYPES` 仍为手工常量（已加非字符串 type 测试，非阻断）
-- 同一审查代理复核：见下方“复核结论”（待补）
+- 同一审查代理复核（提交 `ebc509c` 后）：**无剩余 blocker / major**，确认 7 条 major 修复到位且未引入新阻断问题。
+- 复核非阻断 caveat（已记录，不阻塞合并）：
+  - 端口被占用时退出码为 3 且无 ready 行，但 uvicorn 内部 `sys.exit(3)` 可能打印 `Task exception was never retrieved` 堆栈，后续可优化为干净退出
+  - `_pending` 会话隔离/清理逻辑已实现，但 M0 还没有真实 `confirm_request` 写入路径，端到端确认流在 M1 补测试
+  - 轮次终止依赖 Agent 自身不再在 `Done` 后继续产出；M1 接入真实 Agent 循环时用显式 turn 结束状态约束
+  - WS 测试的 `_receive_until` 无超时，回归缺失事件时会挂起（测试辅助限制）
 
 ## 测试与压测
 
