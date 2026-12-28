@@ -140,6 +140,11 @@
     affinityFill: $("affinity-fill"),
     agentGrid: $("agent-grid"),
     agentLive: $("agent-live"),
+    relayStatus: $("relay-status"),
+    activityPanel: $("activity-panel"),
+    activityToggle: $("activity-toggle"),
+    activityClose: $("activity-close"),
+    drawerBackdrop: $("drawer-backdrop"),
     sessionLabel: $("session-label"),
     turnStatus: $("turn-status"),
     chatLog: $("chat-log"),
@@ -182,6 +187,7 @@
   let streamMsg = null;
   let thinkingRow = null;
   let activeTurn = 0;
+  let savedChatScroll = null;
 
   const activityEntries = new Map();
   const allActivityEntries = new Set();
@@ -350,6 +356,24 @@
         els.agentLive.textContent = message;
       }
     }
+    updateRelayStatus();
+  }
+
+  function updateRelayStatus() {
+    if (!els.relayStatus) return;
+    const working = AGENT_ORDER.filter(
+      (id) => agentStates[id] && agentStates[id].pending.size > 0
+    );
+    let nextText = busy ? "Manager 正在思考" : "Manager 待命";
+    if (working.length > 0) {
+      const names = working.slice(0, 2).map((id) => AGENT_ROLES[id].tag).join(" · ");
+      const suffix = working.length > 2 ? ` +${working.length - 2}` : "";
+      nextText = `接力中 · ${names}${suffix}`;
+    }
+    if (els.relayStatus.textContent !== nextText) {
+      els.relayStatus.textContent = nextText;
+    }
+    els.relayStatus.classList.toggle("is-active", working.length > 0 || busy);
   }
 
   function initAgentTeam() {
@@ -452,6 +476,74 @@
   function setSettingsOpen(open) {
     els.settingsToggle.setAttribute("aria-expanded", String(open));
     els.settingsPanel.hidden = !open;
+  }
+
+  function setMobileView(view, { focus = false } = {}) {
+    const allowed = ["chat", "team", "activity"];
+    const next = allowed.includes(view) ? view : "chat";
+    const prev = els.app.dataset.mobileView || "chat";
+    if (prev === "chat" && next !== "chat") {
+      savedChatScroll = {
+        top: els.chatLog.scrollTop,
+        nearBottom: isChatNearBottom(),
+      };
+    }
+    els.app.dataset.mobileView = next;
+    document.querySelectorAll(".view-tab").forEach((btn) => {
+      const active = btn.dataset.view === next;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    });
+    if (next === "chat" && prev !== "chat" && savedChatScroll) {
+      const saved = savedChatScroll;
+      savedChatScroll = null;
+      window.requestAnimationFrame(() => {
+        if (saved.nearBottom) scrollChatToBottom();
+        else els.chatLog.scrollTop = saved.top;
+      });
+    }
+    if (focus && next === "chat" && els.messageInput) {
+      window.requestAnimationFrame(() => els.messageInput.focus({ preventScroll: true }));
+    }
+  }
+
+  function isTabletLayout() {
+    return window.matchMedia("(min-width: 768px) and (max-width: 1279px)").matches;
+  }
+
+  function setDrawerBackgroundInert(inert) {
+    document.querySelectorAll(".topbar, #agent-team, .chat-panel").forEach((el) => {
+      el.inert = inert;
+    });
+  }
+
+  function setActivityDrawerOpen(open) {
+    if (!els.activityPanel) return;
+    const wasOpen = els.activityPanel.classList.contains("is-open");
+    const next = Boolean(open && isTabletLayout());
+    els.activityPanel.classList.toggle("is-open", next);
+    if (els.drawerBackdrop) els.drawerBackdrop.hidden = !next;
+    if (els.activityToggle) els.activityToggle.setAttribute("aria-expanded", String(next));
+    if (next) {
+      els.activityPanel.setAttribute("role", "dialog");
+      els.activityPanel.setAttribute("aria-modal", "true");
+    } else {
+      els.activityPanel.removeAttribute("role");
+      els.activityPanel.removeAttribute("aria-modal");
+    }
+    setDrawerBackgroundInert(next);
+    if (next && !wasOpen) {
+      if (els.activityClose) {
+        window.requestAnimationFrame(() => els.activityClose.focus({ preventScroll: true }));
+      }
+    } else if (
+      !next &&
+      wasOpen &&
+      els.activityToggle &&
+      els.activityToggle.offsetParent !== null
+    ) {
+      els.activityToggle.focus({ preventScroll: true });
+    }
   }
 
   function openSettingsAndFocus() {
@@ -907,7 +999,7 @@
     authorEl.className = "msg-author";
     authorEl.textContent = author;
     const codeEl = document.createElement("span");
-    codeEl.className = "msg-code mono";
+    codeEl.className = "msg-code";
     codeEl.textContent = code;
     const time = document.createElement("time");
     time.className = "msg-time";
@@ -1046,6 +1138,7 @@
     }
 
     els.turnStatus.textContent = busy ? "本轮进行中" : "";
+    updateRelayStatus();
   }
 
   function sendMessage() {
@@ -1136,16 +1229,12 @@
     const meta = document.createElement("div");
     meta.className = "activity-meta";
     const callEl = document.createElement("span");
-    callEl.className = "activity-callid mono";
+    callEl.className = "activity-callid";
     callEl.textContent = callId || "call_id —";
     const timeEl = document.createElement("time");
     timeEl.className = "activity-time";
     timeEl.textContent = formatTime(new Date());
     meta.append(callEl, timeEl);
-
-    const argsEl = document.createElement("pre");
-    argsEl.className = "code-block activity-args";
-    argsEl.tabIndex = 0;
 
     const pendingEl = document.createElement("p");
     pendingEl.className = "activity-pending";
@@ -1165,6 +1254,21 @@
     const summaryEl = document.createElement("p");
     summaryEl.className = "activity-summary";
 
+    const detailsEl = document.createElement("details");
+    detailsEl.className = "activity-details";
+    detailsEl.hidden = true;
+    const detailsSummary = document.createElement("summary");
+    detailsSummary.textContent = "查看参数与输出";
+    const detailBody = document.createElement("div");
+    detailBody.className = "activity-detail-body";
+
+    const argsLabel = document.createElement("span");
+    argsLabel.className = "activity-section-label";
+    argsLabel.textContent = "参数";
+    const argsEl = document.createElement("pre");
+    argsEl.className = "code-block activity-args";
+    argsEl.tabIndex = 0;
+
     const outputWrap = document.createElement("div");
     outputWrap.className = "activity-output-wrap";
     outputWrap.hidden = true;
@@ -1176,8 +1280,10 @@
     outputEl.tabIndex = 0;
     outputWrap.append(outputLabel, outputEl);
 
-    resultEl.append(resultHead, summaryEl, outputWrap);
-    root.append(head, meta, argsEl, pendingEl, resultEl);
+    detailBody.append(argsLabel, argsEl, outputWrap);
+    detailsEl.append(detailsSummary, detailBody);
+    resultEl.append(resultHead, summaryEl);
+    root.append(head, meta, pendingEl, resultEl, detailsEl);
 
     const entry = {
       callId,
@@ -1189,12 +1295,14 @@
       permEl,
       callEl,
       timeEl,
+      argsLabel,
       argsEl,
       pendingEl,
       resultEl,
       resultIconSlot,
       resultLabelEl,
       summaryEl,
+      detailsEl,
       outputWrap,
       outputLabel,
       outputEl,
@@ -1245,6 +1353,14 @@
     entry.agentEl.hidden = false;
   }
 
+  function updateActivityDetails(entry) {
+    if (!entry || !entry.detailsEl) return;
+    const hasArgs = !entry.argsEl.hidden && entry.argsEl.textContent.length > 0;
+    const hasOutput = !entry.outputWrap.hidden;
+    if (entry.argsLabel) entry.argsLabel.hidden = !hasArgs;
+    entry.detailsEl.hidden = !(hasArgs || hasOutput);
+  }
+
   function setEntryCall(entry, { name, permission, args, time }) {
     entry.hasCallInfo = true;
     entry.permission = permission;
@@ -1254,6 +1370,7 @@
     entry.timeEl.textContent = formatTime(time);
     entry.argsEl.hidden = false;
     entry.argsEl.textContent = formatJson(args);
+    updateActivityDetails(entry);
     if (entry.status === "pending" && entry.pendingEl.textContent !== "等待你的确认…") {
       entry.pendingEl.hidden = false;
       entry.pendingEl.textContent = "等待结果…";
@@ -1325,6 +1442,7 @@
         entry.outputWrap.hidden = false;
       }
     }
+    updateActivityDetails(entry);
 
     announce(
       `工具 ${entry.nameEl.textContent}${ok ? "执行成功" : "执行失败"}：` +
@@ -1376,6 +1494,7 @@
       entry.callEl.textContent = callId;
       entry.timeEl.textContent = formatTime(new Date());
       entry.permEl.hidden = true;
+      updateActivityDetails(entry);
     }
     if (toolAgentId) setEntryAgent(entry, toolAgentId);
     const ownerId = toolAgentId || entry.agentId || "manager";
@@ -1486,6 +1605,64 @@
     setSettingsOpen(els.settingsPanel.hidden);
   });
 
+  document.addEventListener("pointerdown", (event) => {
+    if (els.settingsPanel.hidden) return;
+    const target = event.target;
+    if (
+      target instanceof Node &&
+      (els.settingsPanel.contains(target) || els.settingsToggle.contains(target))
+    ) {
+      return;
+    }
+    setSettingsOpen(false);
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || els.confirmDialog.open) return;
+    if (!els.settingsPanel.hidden) {
+      setSettingsOpen(false);
+      els.settingsToggle.focus({ preventScroll: true });
+      return;
+    }
+    if (els.activityPanel && els.activityPanel.classList.contains("is-open")) {
+      setActivityDrawerOpen(false);
+    }
+  });
+
+  document.querySelectorAll(".view-tab").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      setMobileView(btn.dataset.view || "chat", { focus: true });
+    });
+  });
+
+  const skipLink = document.querySelector(".skip-link");
+  if (skipLink) {
+    skipLink.addEventListener("click", (event) => {
+      event.preventDefault();
+      if (els.app.dataset.mobileView !== "chat") setMobileView("chat");
+      window.requestAnimationFrame(() => els.chatLog.focus({ preventScroll: true }));
+    });
+  }
+
+  if (els.activityToggle) {
+    els.activityToggle.addEventListener("click", () => {
+      const open = els.activityPanel
+        ? els.activityPanel.classList.contains("is-open")
+        : false;
+      setActivityDrawerOpen(!open);
+    });
+  }
+  if (els.activityClose) {
+    els.activityClose.addEventListener("click", () => {
+      setActivityDrawerOpen(false);
+    });
+  }
+  if (els.drawerBackdrop) {
+    els.drawerBackdrop.addEventListener("click", () => {
+      setActivityDrawerOpen(false);
+    });
+  }
+
   els.tokenToggle.addEventListener("click", () => {
     setTokenVisible(els.tokenInput.type === "password");
   });
@@ -1517,6 +1694,15 @@
   els.messageInput.addEventListener("input", () => {
     autoGrowComposer();
     updateComposer();
+  });
+
+  document.querySelectorAll(".prompt-example").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      els.messageInput.value = btn.textContent.trim();
+      autoGrowComposer();
+      updateComposer();
+      els.messageInput.focus();
+    });
   });
 
   els.messageInput.addEventListener("keydown", (event) => {
@@ -1560,13 +1746,17 @@
   els.confirmDialog.addEventListener("close", () => {
     const opener = dialogOpener;
     dialogOpener = null;
-    const target =
+    let target =
       opener &&
       document.contains(opener) &&
       !opener.hidden &&
       !(opener instanceof HTMLButtonElement && opener.disabled)
         ? opener
         : els.messageInput;
+    if (target === els.messageInput && els.messageInput.offsetParent === null) {
+      target =
+        document.querySelector('.view-tab[data-view="chat"]') || els.messageInput;
+    }
     if (target && typeof target.focus === "function") {
       target.focus({ preventScroll: true });
     }
@@ -1575,7 +1765,10 @@
     }
   });
 
-  window.addEventListener("resize", autoGrowComposer);
+  window.addEventListener("resize", () => {
+    autoGrowComposer();
+    if (!isTabletLayout()) setActivityDrawerOpen(false);
+  });
 
   /* Init ------------------------------------------------------------------ */
 
@@ -1590,6 +1783,8 @@
     els.sessionLabel.textContent = `会话 ${sessionId}`;
     els.wsUrl.textContent = displayWsUrl();
     initAgentTeam();
+    setMobileView("chat");
+    setActivityDrawerOpen(false);
 
     if (urlToken) {
       setSettingsOpen(false);
