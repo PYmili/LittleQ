@@ -61,7 +61,7 @@
 
 ## 保留的未提交改动
 
-- 无。所有改动均已提交到 `feat/python-backend-init`。
+- 无。所有改动均已合并到 `main`（PR [#1](https://github.com/PYmili/LittleQ/pull/1)，merge commit `beb84c0`）。
 
 ## 验收环境与清理
 

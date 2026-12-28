@@ -2,7 +2,7 @@
 
 > 分支：`feat/python-backend-init`
 > 基线：`main @ 14b013c`（原 Java/Spring Boot 后端完整保留在历史中）
-> 状态：验收通过（待合并）
+> 状态：已合并（merge commit `beb84c0`）
 > 结果：[验收报告](../reports/python-agent-init.md)
 
 ## 1. 目标
@@ -126,3 +126,4 @@
 - PR：<https://github.com/PYmili/LittleQ/pull/1>（`feat/python-backend-init` → `main`）
 - Issue：无（新仓库初始化，暂无既有 Issue 体系）
 - 平台门禁：未配置 CI（无 review/test 门禁）
+- 合并状态：已合并，merge commit `beb84c0`；远程功能分支 `feat/python-backend-init` 已删除

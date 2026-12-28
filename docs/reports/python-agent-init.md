@@ -87,8 +87,8 @@
 
 - PR：<https://github.com/PYmili/LittleQ/pull/1>（`feat/python-backend-init` → `main`）
 - 平台门禁：仓库未配置 CI 检查；无平台 review/test 门禁
-- merge commit：待用户确认合并（开发流程要求合并外部写操作需明确授权）
-- 计划/报告状态：验收通过，待合并
+- merge commit：`beb84c0`（用户确认后合并）
+- 计划/报告状态：已合并；远程功能分支 `feat/python-backend-init` 已删除
 
 ## 未验证 / 限制
 

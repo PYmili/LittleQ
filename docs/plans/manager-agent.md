@@ -2,7 +2,7 @@
 
 > 分支：`feat/python-backend-init`（PR [#1](https://github.com/PYmili/LittleQ/pull/1) 尚未合并，本次在其上继续提交）
 > 基线：`c73374d`
-> 状态：验收通过（待合并）
+> 状态：已合并（PR [#1](https://github.com/PYmili/LittleQ/pull/1)，merge commit `beb84c0`）
 > 结果：[验收报告](../reports/manager-agent.md)
 
 ## 1. 目标
